@@ -2,9 +2,9 @@
 
 A plugin for [VibeCast](https://github.com/channelcat2/VibeCast) that brings the PC games of the Xbox app to the TV.
 
-- Installed games start from VibeCast, which comes back when the game ends.
+- Installed games start from VibeCast, which lies right behind the game and is back when it ends.
 - Everything in PC Game Pass, with pictures, from Microsoft's public lists.
-- Free games install right away. All others are installed in the Xbox app. VibeCast shows how far they are.
+- Free games, and those of Game Pass or that the account owns, install right away, and can be paused, updated and removed. Where Windows refuses, the Xbox app opens. VibeCast shows how far they are and never buys anything.
 - Playtime on this PC is counted by VibeCast. It is not the playtime of the Xbox account.
 
 It asks for no account and no password. So it can't see which games you own that are not installed; look for those in Game Pass or with the search.
