@@ -29,6 +29,22 @@ public sealed class PartsTests : IDisposable
          "DisplaySkuAvailabilities":[{"Sku":{"Properties":{"Packages":[{"MaxDownloadSizeInBytes":900,"PlatformDependencies":[{"PlatformName":"Windows.Xbox"}]},{"MaxDownloadSizeInBytes":500,"PlatformDependencies":[{"PlatformName":"Windows.Desktop"}]}]}}}]}
         """.Replace("@id", id).Replace("@type", type).Replace("@title", title);
 
+    /// <summary>What it costs, and beside that the licence of its owner, which always says 0.</summary>
+    internal static string Offers(double price) => """
+        "Availabilities":[{"Actions":["Details","Purchase"],"OrderManagementData":{"Price":{"ListPrice":@price}}},{"Actions":["License"],"OrderManagementData":{"Price":{"ListPrice":0.0}}}],
+        """.Replace("@price", price.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+    [Theory]
+    [InlineData(0, "full", true)]
+    [InlineData(1.49, "full", false)]
+    [InlineData(0, "trial", false)]
+    public void Free_is_only_what_is_sold_for_nothing(double price, string kind, bool free)
+    {
+        string With(string offers) => "{\"Products\":[" + Product("9AAAAAAAAAA1", "X").Replace("\"Sku\":{", offers + $"\"Sku\":{{\"SkuType\":\"{kind}\",") + "]}";
+        Assert.Equal(free, Assert.Single(Catalogue.Read(Encoding.UTF8.GetBytes(With(Offers(price))))).Free);
+        Assert.False(Assert.Single(Catalogue.Read(Encoding.UTF8.GetBytes(With("")))).Free);
+    }
+
     [Fact]
     public void A_game_of_the_store_is_read()
     {

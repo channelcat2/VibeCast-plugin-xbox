@@ -24,6 +24,7 @@ internal sealed class XboxStore : IGameStore, IDisposable
     private double _perSecond;
     private bool _busy, _again, _hasApp = true, _passFailed;
     private int _watching;
+    private readonly HashSet<string> _asked = []; // Installs that Windows has not answered yet.
     private DateTime _listed;
 
     private bool _showPass = true;
@@ -87,7 +88,7 @@ internal sealed class XboxStore : IGameStore, IDisposable
                 _again = false;
                 var (here, coming, has) = await Task.Run(() => (_pc.Games(), _pc.Fetches(), _pc.HasApp));
                 // Only once it has ended: before that, the length may still be that of the run before.
-                foreach (var g in here) if (_pc.Last(g.Family) is { } run && _played.IsNew(g.Family, run) && !await Task.Run(() => _pc.Runs(g))) _played.Note(g.Family, run);
+                foreach (var g in here) if (!Follows(g) && _pc.Last(g.Family) is { } run && _played.IsNew(g.Family, run) && !await Task.Run(() => _pc.Runs(g)) && !Follows(g)) _played.Note(g.Family, run);
                 (_here, _coming, _hasApp) = (here, coming, has);
                 Measure();
                 if (_products.Count == 0) Take(await _catalogue.Known(), pass: true);
@@ -114,6 +115,9 @@ internal sealed class XboxStore : IGameStore, IDisposable
             if (_watching > 0) _timer.Interval = TimeSpan.FromSeconds(_coming.Any(c => c.Stage is Stage.Downloading or Stage.Installing && !IsOther(c)) ? 1 : 4);
         }
     }
+
+    /// <summary>A run that VibeCast itself follows. It is counted when it ends, and what Gaming Services notes about it is the same run.</summary>
+    private bool Follows(Installed g) => Shelf?.Run is { Over: false, Place: null } run && run.Game.Id == (NumberOf(g) ?? g.Family);
 
     private bool IsOther(Fetching f) => !_products.ContainsKey(f.Store);
 
@@ -249,11 +253,26 @@ internal sealed class XboxStore : IGameStore, IDisposable
     {
         var can = new List<GameAction>();
         if (HereOf(game.Id) is { } here) can.Add(new("Play", MenuIcons.Play, () => Play(game, here)));
+        if (!game.Here && !game.Coming && _products.GetValueOrDefault(game.Id) is { Free: true }) can.Add(new("Install", MenuIcons.Update, () => Install(game)));
         if (game.Id.Length == 12)
             can.Add(game.Here ? new("Manage in the Xbox app", MenuIcons.Settings, () => Page(game))
                 : game.Coming ? new("Show in the Xbox app", MenuIcons.Leave, () => Page(game))
-                : new("Install in the Xbox app", MenuIcons.Update, () => Page(game)));
+                : new(can.Count > 0 ? "Show in the Xbox app" : "Install in the Xbox app", can.Count > 0 ? MenuIcons.Leave : MenuIcons.Update, () => Page(game)));
         return can;
+    }
+
+    /// <summary>Free games need nobody's consent to a price, so they are fetched right away. Where Windows refuses, the Xbox app is the way.</summary>
+    private async void Install(ShelfGame game)
+    {
+        if (!_asked.Add(game.Id)) return;
+        try
+        {
+            if (await Task.Run(() => _pc.Install(game.Id)) is not { } why) { Refresh(); return; }
+            _host.Log($"{game.Title} was not installed from here: {why}");
+            if (!_stop.IsCancellationRequested) Page(game);
+        }
+        catch (Exception e) { _host.Log($"installing {game.Title} failed: {e}"); }
+        finally { _asked.Remove(game.Id); }
     }
 
     private void Play(ShelfGame game, Installed here)

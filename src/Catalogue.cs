@@ -15,6 +15,8 @@ internal sealed record Product(string Id, string Title)
     public DateTime? Released { get; init; }
     public double Rating { get; init; }
     public long Size { get; init; }
+    /// <summary>Anybody can have it for nothing.</summary>
+    public bool Free { get; init; }
     /// <summary>Two by three, with the title on it.</summary>
     public string? Tall { get; init; }
     /// <summary>16 by 9, without words.</summary>
@@ -200,11 +202,25 @@ internal sealed class Catalogue(string folder, Action<string> log, HttpMessageHa
             Released = DateTime.TryParse(Text(market, "OriginalReleaseDate"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var r) && r.Year is > 1980 and < 2100 ? r : null,
             Rating = Items(market, "UsageData").Where(u => Text(u, "AggregateTimeSpan") == "AllTime").Select(u => u.TryGetProperty("AverageRating", out var a) && a.TryGetDouble(out var v) ? v : 0).FirstOrDefault(),
             Size = size,
+            Free = IsFree(p),
             Tall = Of("Poster", "BrandedKeyArt", "BoxArt"),
             Wide = Of("SuperHeroArt", "Hero", "TitledHeroArt", "Screenshot"),
             Square = Of("BoxArt", "FeaturePromotionalSquareArt", "Logo", "Tile"),
             Scenes = [.. pictures.Where(i => i.Purpose == "Screenshot").Select(i => i.Uri!).Distinct().Take(6)],
         };
+    }
+
+    /// <summary>
+    /// Only what the store sells for 0. A price of 0 stands also beside offers that are not for sale, such as a trial or the licence of somebody
+    /// who owns it, so every price that can be bought at has to be 0.
+    /// </summary>
+    private static bool IsFree(JsonElement p)
+    {
+        var prices = Items(p, "DisplaySkuAvailabilities")
+            .Where(s => s.TryGetProperty("Sku", out var sku) && Text(sku, "SkuType") == "full" && !(sku.TryGetProperty("Properties", out var sp) && sp.ValueKind == JsonValueKind.Object && sp.TryGetProperty("IsTrial", out var t) && t.ValueKind == JsonValueKind.True))
+            .SelectMany(s => Items(s, "Availabilities")).Where(a => Items(a, "Actions").Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == "Purchase"))
+            .Select(a => a.TryGetProperty("OrderManagementData", out var o) && o.ValueKind == JsonValueKind.Object && o.TryGetProperty("Price", out var m) && m.ValueKind == JsonValueKind.Object && m.TryGetProperty("ListPrice", out var l) && l.TryGetDecimal(out var v) ? v : -1).ToList();
+        return prices.Count > 0 && prices.All(v => v == 0);
     }
 
     /// <summary>A picture in the size it is shown. The store makes it.</summary>

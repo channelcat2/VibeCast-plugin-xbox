@@ -62,6 +62,7 @@ internal sealed class MockPc : IPc
         return null;
     }
     public bool Runs(Installed game) => DateTime.UtcNow < _until;
+    public Task<string?> Install(string store) { _log($"mock: install {store}"); lock (_games) _coming.TryAdd(store, DateTime.UtcNow); return Task.FromResult<string?>(null); }
     public bool OpenPage(string store) { _log($"mock: page of {store}"); lock (_games) _coming.TryAdd(store, DateTime.UtcNow); return true; }
     public bool OpenApp() { _log("mock: app"); return true; }
 }

@@ -36,27 +36,28 @@ public sealed class StoreTests : IDisposable
         public LastRun? Last(string family) => new(new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), TimeSpan.FromMinutes(70));
         public string? Start(Installed game) { Did.Add("start " + game.Start); return null; }
         public bool Runs(Installed game) => false;
+        public Task<string?> Install(string store) { Did.Add("install " + store); return Task.FromResult<string?>(null); }
         public bool OpenPage(string store) { Did.Add("page " + store); return true; }
         public bool OpenApp() => true;
     }
 
-    private sealed class Net(bool on) : HttpMessageHandler
+    private sealed class Net(bool on, bool free = false) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage m, CancellationToken ct)
         {
             var url = m.RequestUri!.AbsoluteUri;
             if (!on) throw new HttpRequestException("off");
             var body = url.Contains("/sigls/") ? $$"""[{"id":"{{Pass}}"}]""" : url.Contains("/autosuggest") ? $$"""{"Results":[{"Products":[{"ProductId":"{{Pass}}","Type":"Game"}]}]}""" : url.Contains("/lookup") ? """{"Products":[]}"""
-                : "{\"Products\":[" + string.Join(',', new[] { (Mine, "The Anvil"), (Pass, "Cove"), (Coming, "Boat") }.Where(p => url.Contains(p.Item1)).Select(p => PartsTests.Product(p.Item1, p.Item2))) + "]}";
+                : "{\"Products\":[" + string.Join(',', new[] { (Mine, "The Anvil"), (Pass, "Cove"), (Coming, "Boat") }.Where(p => url.Contains(p.Item1)).Select(p => free ? PartsTests.Product(p.Item1, p.Item2).Replace("\"Sku\":{", PartsTests.Offers(0) + "\"Sku\":{\"SkuType\":\"full\",") : PartsTests.Product(p.Item1, p.Item2))) + "]}";
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
         }
     }
 
     private static Installed Game(string id) => new("Fam." + id, $"Fam.{id}!Game", "From the PC", id, @"C:\XboxGames\X", @"C:\icon.png", DateTime.UtcNow);
 
-    private async Task<XboxStore> Seen(FakePc pc, bool net, Func<XboxStore, bool> until)
+    private async Task<XboxStore> Seen(FakePc pc, bool net, Func<XboxStore, bool> until, bool free = false)
     {
-        var store = new XboxStore(DispatchProxy.Create<IPluginHost, Host>(), pc, new Catalogue(_folder, _ => { }, new Net(net)), new Played(_folder, _ => { }));
+        var store = new XboxStore(DispatchProxy.Create<IPluginHost, Host>(), pc, new Catalogue(_folder, _ => { }, new Net(net, free)), new Played(_folder, _ => { }));
         store.Refresh();
         for (var i = 0; i < 200 && !until(store); i++) await Task.Delay(20);
         Assert.True(until(store));
@@ -83,6 +84,21 @@ public sealed class StoreTests : IDisposable
         store.ShowPass = false;
         Assert.Equal(["The Anvil", "Boat"], store.Games.Select(g => g.Title));
         Assert.Equal("Cove", Assert.Single(await store.Find("anything", default)).Title);
+    }
+
+    [Fact]
+    public async Task Only_free_games_are_installed_from_here()
+    {
+        var pc = new FakePc();
+        using var store = await Seen(pc, true, s => s.Games.Count == 1);
+        Assert.Equal(["Install in the Xbox app"], store.Actions(store.Games[0]).Select(a => a.Label));
+        Directory.Delete(_folder, true); // What was read before is remembered there.
+        Directory.CreateDirectory(_folder);
+        using var again = await Seen(pc, true, s => s.Games.Count == 1 && s.Actions(s.Games[0]).Count == 2, free: true);
+        Assert.Equal(["Install", "Show in the Xbox app"], again.Actions(again.Games[0]).Select(a => a.Label));
+        again.Actions(again.Games[0])[0].Do();
+        for (var i = 0; i < 100 && pc.Did.Count == 0; i++) await Task.Delay(20);
+        Assert.Equal(["install " + Pass], pc.Did);
     }
 
     [Fact]

@@ -4,7 +4,7 @@ A plugin for [VibeCast](https://github.com/channelcat2/VibeCast) that brings the
 
 - Installed games start from VibeCast, which comes back when the game ends.
 - Everything in PC Game Pass, with pictures, from Microsoft's public lists.
-- Installs are made in the Xbox app. VibeCast shows how far they are.
+- Free games install right away. All others are installed in the Xbox app. VibeCast shows how far they are.
 - Playtime on this PC is counted by VibeCast. It is not the playtime of the Xbox account.
 
 It asks for no account and no password. So it can't see which games you own that are not installed; look for those in Game Pass or with the search.

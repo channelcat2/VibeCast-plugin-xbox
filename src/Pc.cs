@@ -30,6 +30,8 @@ internal interface IPc
     /// <summary>Starts a game. Says what went wrong, or null.</summary>
     string? Start(Installed game);
     bool Runs(Installed game);
+    /// <summary>Has Windows install a game that is free. Says what went wrong, or null once it is in the queue.</summary>
+    Task<string?> Install(string store);
     /// <summary>The page of a game in the Xbox app, where it is installed. False when it did not open.</summary>
     bool OpenPage(string store);
     bool OpenApp();
@@ -99,6 +101,20 @@ internal sealed partial class Pc(Action<string> log) : IPc
         }
         catch (UnauthorizedAccessException e) { _noQueue = true; log($"Windows does not tell about installs: {e.Message}"); return []; }
         catch (COMException e) { log($"installs can't be read now: {e.Message}"); return []; }
+    }
+
+    /// <summary>The way the store app goes: a free game is added to the account that the store is signed in with, and then fetched.</summary>
+    public async Task<string?> Install(string store)
+    {
+        try
+        {
+            _queue ??= new AppInstallManager();
+            var got = await _queue.GetFreeUserEntitlementAsync(store, "", "");
+            if (got.Status != GetEntitlementStatus.Succeeded) return $"the store did not give it: {got.Status}";
+            var items = await _queue.StartProductInstallAsync(store, "", "", "VibeCast", false, false, "", null);
+            return items.Count > 0 ? null : "nothing came into the queue";
+        }
+        catch (Exception e) when (e is COMException or UnauthorizedAccessException or ArgumentException or InvalidOperationException) { return $"0x{e.HResult:X8} {e.Message}"; }
     }
 
     public LastRun? Last(string family)
