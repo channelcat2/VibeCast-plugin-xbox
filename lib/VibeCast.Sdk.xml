@@ -431,6 +431,22 @@
         <member name="M:VibeCast.IPluginHost.ShowMenu(System.Func{System.Collections.Generic.IEnumerable{VibeCast.MenuItem}},System.String,VibeCast.MenuCard,System.Action)">
             <summary>A list over the page: at the side, or at a point of the window. It can lie over a native window too.</summary>
         </member>
+        <member name="M:VibeCast.IPluginHost.Write(System.String,System.String,System.String,System.Int32,System.Func{System.String,System.Threading.Tasks.Task{System.String}})">
+            <summary>
+            A page to write a line on, with the remote, a controller or the keyboard. <paramref name="done"/> gets it, and says what is wrong with it,
+            or null, which closes the page. Since version 9.
+            </summary>
+        </member>
+        <member name="M:VibeCast.IPluginHost.Tell(System.String,System.String,System.String)">
+            <summary>A few words at the top right for a moment, over whatever is on. For something that is over while people do other things. Since version 9.</summary>
+            <param name="icon">One of MenuIcons.</param>
+        </member>
+        <member name="M:VibeCast.IPluginHost.AddMenu(System.Func{System.Collections.Generic.IEnumerable{VibeCast.MenuItem}})">
+            <summary>Lines near the top of VibeCast's menu, wherever it is opened. For what goes on in the background. Asked for each time. Since version 9.</summary>
+        </member>
+        <member name="P:VibeCast.IPluginHost.Playing">
+            <summary>A film, a streaming app or a game is on, which something in the background should not disturb. Since version 9.</summary>
+        </member>
         <member name="P:VibeCast.IPluginHost.MenuOpen">
             <summary>Whether a menu lies over the page.</summary>
         </member>
@@ -444,6 +460,12 @@
             <summary>
             Does what a button of the remote does. For devices that a plugin reads itself, such as a game controller. VibeCast reads controllers too: a
             plugin that has called this has them for itself on its own pages, and on all others VibeCast takes them and ignores this.
+            </summary>
+        </member>
+        <member name="P:VibeCast.IPluginHost.ButtonsTaken">
+            <summary>
+            VibeCast asks for something with the controller for a moment, such as a reaction for the party, while a game goes on. A plugin that reads
+            controllers itself takes nothing from them then. May be asked from any thread. Since version 9.
             </summary>
         </member>
         <member name="P:VibeCast.IPluginHost.InFront">
