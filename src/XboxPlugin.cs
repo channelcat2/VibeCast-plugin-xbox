@@ -30,12 +30,13 @@ public sealed class XboxPlugin : IPlugin
     public void Start(IPluginHost host)
     {
         IPc pc = new Pc(host.Log);
+        System.Net.Http.HttpMessageHandler? net = null;
 #if DEBUG
         // Invented games, so that a test run never touches a real one.
-        if (Environment.GetEnvironmentVariable("VIBECAST_XBOX_MOCK") is { Length: > 0 } mock) pc = new MockPc(mock, host.Log);
+        if (Environment.GetEnvironmentVariable("VIBECAST_XBOX_MOCK") is { Length: > 0 } mock) { var made = new MockPc(mock, host.Log); (pc, net) = (made, made.Net); }
 #endif
         var settings = XboxSettings.Load(host.Data);
-        var store = _store = new XboxStore(host, pc, new Catalogue(host.Data, host.Log), new Played(host.Data, host.Log)) { ShowPass = settings.GamePass };
+        var store = _store = new XboxStore(host, pc, new Catalogue(host.Data, host.Log, net), new Played(host.Data, host.Log)) { ShowPass = settings.GamePass };
         store.Shelf = _shelf = new Shelf.Shelf(host, store) { Filter = settings.Filter, FilterChosen = f => { settings.Filter = f; settings.Save(host.Data, host.Log); } };
         host.AddSettings(() =>
         [

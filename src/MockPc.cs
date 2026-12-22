@@ -1,11 +1,13 @@
 #if DEBUG
 using System.IO;
+using System.Net.Http;
 
 namespace VibeCast.Xbox;
 
 /// <summary>
 /// Debug builds only. A PC with invented games: a file with lines such as "here|9NR1R1XWLCNB|Name", "coming|9P8LR42PTRGJ" and
-/// "stand-in|8", the seconds that a made-up game runs without a window. Nothing real is started or opened.
+/// "stand-in|8", the seconds that a made-up game runs without a window, and
+/// "slow|4000", how many milliseconds later every answer from the internet comes. Nothing real is started or opened.
 /// </summary>
 internal sealed class MockPc : IPc
 {
@@ -22,6 +24,13 @@ internal sealed class MockPc : IPc
             if (l[0] == "here") _games.Add(new("Mock." + l[1], "Mock!" + l[1], l.ElementAtOrDefault(2) ?? l[1], l[1], @"C:\Nowhere\" + l[1], null, DateTime.UtcNow.AddDays(-3)));
             else if (l[0] == "coming") _coming[l[1]] = DateTime.UtcNow;
             else if (l[0] == "stand-in") _seconds = int.Parse(l[1]);
+            else if (l[0] == "slow") Net = new Slow(int.Parse(l[1]));
+    }
+
+    public HttpMessageHandler? Net { get; }
+    private sealed class Slow(int ms) : DelegatingHandler(new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All })
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage m, CancellationToken ct) { await Task.Delay(ms, ct); return await base.SendAsync(m, ct); }
     }
 
     public bool HasApp => true;
