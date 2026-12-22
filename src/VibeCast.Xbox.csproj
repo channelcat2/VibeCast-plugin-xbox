@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="VibeCast.Xbox.Tests" />
+    <Reference Include="VibeCast.Sdk" HintPath="..\lib\VibeCast.Sdk.dll" Private="false" />
+    <Reference Include="VibeCast.Core" HintPath="..\lib\VibeCast.Core.dll" Private="false" />
+    <Content Include="..\plugin.json" Link="plugin.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- VibeCast has both, and gives plugins its own. They would add 25 MB. -->
+  <Target Name="WithoutWindows" AfterTargets="Build">
+    <Delete Files="$(OutDir)Microsoft.Windows.SDK.NET.dll;$(OutDir)WinRT.Runtime.dll" />
+  </Target>
+</Project>

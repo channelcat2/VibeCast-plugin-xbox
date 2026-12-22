@@ -1,0 +1,265 @@
+using System.Windows.Threading;
+using VibeCast.Shelf;
+
+namespace VibeCast.Xbox;
+
+/// <summary>
+/// Puts together what the PC, Microsoft's lists and the playtimes say about each game, for the pages. Everything slow happens on other
+/// threads, and the list is only replaced when something in it is different.
+/// </summary>
+internal sealed class XboxStore : IGameStore, IDisposable
+{
+    private readonly IPluginHost _host;
+    private readonly IPc _pc;
+    private readonly Catalogue _catalogue;
+    private readonly Played _played;
+    private readonly DispatcherTimer _timer = new();
+    private readonly CancellationTokenSource _stop = new();
+    private Dictionary<string, Product> _products = [];
+    private HashSet<string> _pass = [];
+    private List<Installed> _here = [];
+    private List<Fetching> _coming = [];
+    private readonly Dictionary<string, string> _numbers = new(StringComparer.OrdinalIgnoreCase); // The store's number of a package that doesn't say it.
+    private (DateTime When, long Done, string Id)? _speed;
+    private double _perSecond;
+    private bool _busy, _again, _hasApp = true, _passFailed;
+    private int _watching;
+    private DateTime _listed;
+
+    public string Name => "Xbox";
+    public IReadOnlyList<ShelfGame> Games { get; private set; } = [];
+    public bool Looked { get; private set; }
+    public event Action? Changed;
+    /// <summary>Set once the pages exist, to start games with.</summary>
+    public Shelf.Shelf? Shelf { get; set; }
+
+    public XboxStore(IPluginHost host, IPc pc, Catalogue catalogue, Played played)
+    {
+        (_host, _pc, _catalogue, _played) = (host, pc, catalogue, played);
+        _timer.Tick += (_, _) => Refresh();
+    }
+
+    public (string Title, string Detail)? Problem =>
+        !_hasApp ? ("The Xbox app is missing", "Games are installed and started with it. It is free in the Microsoft Store.")
+        : Looked && Games.Count == 0 ? _passFailed ? ("Can't reach Microsoft's list of games", "Check the internet connection. Games that are installed show up without it.") : ("No games yet", "Install one in the Xbox app, and it shows up here.")
+        : null;
+
+    public GameAction? Remedy => !_hasApp ? new("Open the Microsoft Store", MenuIcons.Leave, () => OpenStore()) : Problem is null ? null
+        : _passFailed ? new("Try again", MenuIcons.Reload, () => { _listed = default; Refresh(); }) : new("Open the Xbox app", MenuIcons.Leave, () => _pc.OpenApp());
+
+    private static void OpenStore()
+    {
+        try { using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-windows-store://pdp/?ProductId=9MV0B5HZVK9Z") { UseShellExecute = true }); }
+        catch (System.ComponentModel.Win32Exception) { }
+    }
+
+    /// <summary>Games are followed only while a page shows them.</summary>
+    public void Watch(bool on)
+    {
+        _watching = Math.Max(0, _watching + (on ? 1 : -1));
+        if (_watching == 0) { _timer.Stop(); return; }
+        _timer.Interval = TimeSpan.FromSeconds(4);
+        _timer.Start();
+        Refresh();
+    }
+
+    // ---- Looking ----
+
+    public async void Refresh()
+    {
+        if (_busy) { _again = true; return; }
+        _busy = true;
+        try
+        {
+            do
+            {
+                _again = false;
+                var (here, coming, has) = await Task.Run(() => (_pc.Games(), _pc.Fetches(), _pc.HasApp));
+                foreach (var g in here) if (_pc.Last(g.Family) is { } run) _played.Note(g.Family, run);
+                (_here, _coming, _hasApp) = (here, coming, has);
+                Measure();
+                if (_products.Count == 0) Take(await _catalogue.Known(), pass: true);
+                Publish();
+                await Describe();
+                if (DateTime.UtcNow - _listed > TimeSpan.FromHours(6))
+                {
+                    _listed = DateTime.UtcNow;
+                    _ = ReadPass();
+                }
+            }
+            while (_again && !_stop.IsCancellationRequested);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { _host.Log($"looking for games failed: {e}"); }
+        finally
+        {
+            _busy = false;
+            // Quicker while something is on its way, so that the bar moves.
+            if (_watching > 0) _timer.Interval = TimeSpan.FromSeconds(_coming.Any(c => c.Stage is Stage.Downloading or Stage.Installing && !IsOther(c)) ? 1 : 4);
+        }
+    }
+
+    private bool IsOther(Fetching f) => !_products.ContainsKey(f.Store);
+
+    private async Task ReadPass()
+    {
+        try
+        {
+            var all = await _catalogue.GamePass(part => _host.Later(() => { Take(part, pass: true); Publish(); }), _stop.Token);
+            _passFailed = false;
+            _pass = [.. all.Select(p => p.Id)];
+            Take(all, pass: true);
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { return; }
+        catch (Exception e) when (e is System.Net.Http.HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            _passFailed = _pass.Count == 0;
+            _host.Log($"the list of PC Game Pass did not come: {e.Message}");
+            _listed = DateTime.UtcNow - TimeSpan.FromHours(6) + TimeSpan.FromMinutes(5);
+        }
+        Looked = true;
+        Publish(always: true);
+    }
+
+    private void Take(IEnumerable<Product> products, bool pass)
+    {
+        foreach (var p in products)
+        {
+            _products[p.Id] = p;
+            if (pass) _pass.Add(p.Id);
+        }
+    }
+
+    /// <summary>Pictures and words for games that are here or on their way, but not in Game Pass.</summary>
+    private async Task Describe()
+    {
+        var unknown = _here.Select(NumberOf).Concat(_coming.Where(c => !c.Update).Select(c => c.Store)).OfType<string>().Where(id => id.Length == 12 && !_products.ContainsKey(id)).ToList();
+        var found = false;
+        if (unknown.Count > 0) { var of = await _catalogue.Of(unknown, _stop.Token); Take(of, pass: false); found = of.Count > 0; }
+        foreach (var g in _here.Where(g => g.Store is null && !_numbers.ContainsKey(g.Family)))
+        {
+            _numbers[g.Family] = "";
+            try { if (await _catalogue.OfPackage(g.Family, _stop.Token) is { } p) { _numbers[g.Family] = p.Id; Take([p], pass: false); found = true; } }
+            catch (System.Net.Http.HttpRequestException) { _numbers.Remove(g.Family); break; }
+        }
+        if (found) Publish();
+    }
+
+    private string? NumberOf(Installed g) => g.Store ?? (_numbers.GetValueOrDefault(g.Family) is { Length: > 0 } n ? n : null);
+
+    /// <summary>How fast the one in front of the queue comes, evened out.</summary>
+    private void Measure()
+    {
+        if (_coming.FirstOrDefault(c => c.Stage == Stage.Downloading && c.All > 1) is not { } now) { (_speed, _perSecond) = (null, 0); return; }
+        var at = DateTime.UtcNow;
+        if (_speed is { } before && before.Id == now.Store && (at - before.When).TotalSeconds is > 0.5 and < 30 and var s && now.Done >= before.Done)
+            _perSecond = _perSecond == 0 ? (now.Done - before.Done) / s : _perSecond * 0.7 + (now.Done - before.Done) / s * 0.3;
+        else _perSecond = 0;
+        _speed = (at, now.Done, now.Store);
+    }
+
+    // ---- What the pages get ----
+
+    private void Publish(bool always = false)
+    {
+        var games = Build();
+        if (_here.Count > 0 || games.Count > 0) Looked = true;
+        if (!always && games.Count == Games.Count && games.Zip(Games).All(p => Same(p.First, p.Second))) return;
+        Games = games;
+        Changed?.Invoke();
+    }
+
+    /// <summary>Records compare lists by which list it is, so those are left to their first line.</summary>
+    private static bool Same(ShelfGame a, ShelfGame b) =>
+        a.Id == b.Id && a.Title == b.Title && a.State == b.State && a.Share == b.Share && a.Detail == b.Detail && a.Minutes == b.Minutes && a.Played == b.Played && a.Size == b.Size
+        && a.Cover.FirstOrDefault() == b.Cover.FirstOrDefault() && a.Hero.FirstOrDefault() == b.Hero.FirstOrDefault() && a.Facts.SequenceEqual(b.Facts);
+
+    internal List<ShelfGame> Build()
+    {
+        var games = new Dictionary<string, ShelfGame>(StringComparer.OrdinalIgnoreCase);
+        foreach (var id in _pass) if (_products.TryGetValue(id, out var p)) games[id] = Of(p);
+        foreach (var g in _here)
+        {
+            var id = NumberOf(g) ?? g.Family;
+            var game = _products.TryGetValue(id, out var p) ? Of(p) : new ShelfGame(id, g.Name) { Cover = g.Icon is null ? [] : [g.Icon] };
+            games[id] = game with { State = GameState.Ready, Minutes = (int)_played.Time(g.Family).TotalMinutes, Played = _played.Last(g.Family) };
+        }
+        foreach (var c in _coming)
+        {
+            if (!games.TryGetValue(c.Store, out var game))
+            {
+                // Windows updates its own apps in the same queue. Only games belong here.
+                if (c.Update || !_products.TryGetValue(c.Store, out var p)) continue;
+                game = Of(p);
+            }
+            games[c.Store] = game with { State = StateOf(c, game.State), Share = c.All > 1 || c.Share > 0 ? c.Share : null, Detail = Say(c, _speed?.Id == c.Store ? _perSecond : 0) };
+        }
+        return [.. games.Values.OrderBy(g => g.SortTitle, StringComparer.CurrentCultureIgnoreCase)];
+    }
+
+    private static GameState StateOf(Fetching c, GameState now) => c.Update && now == GameState.Ready && c.Stage is (Stage.Waiting or Stage.Paused or Stage.Failed) ? GameState.Update : c.Stage switch
+    {
+        Stage.Waiting => GameState.Queued,
+        Stage.Paused or Stage.Failed => GameState.Paused,
+        _ => GameState.Installing,
+    };
+
+    internal static string Say(Fetching c, double perSecond) => c.Stage switch
+    {
+        Stage.Failed => "Stopped over an error. The Xbox app says why",
+        Stage.Paused => c.All > 1 ? $"Paused at {Bytes(c.Done)} of {Bytes(c.All)}" : "Paused",
+        Stage.Waiting => c.Update ? "An update is waiting" : "Waiting for its turn",
+        Stage.Installing => "Installing",
+        _ => c.All <= 1 ? "Downloading" : $"{Bytes(c.Done)} of {Bytes(c.All)}" + (perSecond >= 50_000 ? $", {Bytes((long)perSecond)}/s" : ""),
+    };
+
+    internal static string Bytes(long n) => n >= 10L << 30 ? $"{n / (double)(1L << 30):0} GB" : n >= 1L << 30 ? $"{n / (double)(1L << 30):0.0} GB" : n >= 1 << 20 ? $"{n / (double)(1 << 20):0} MB" : $"{n / 1024.0:0} KB";
+
+    private ShelfGame Of(Product p) => new(p.Id, p.Title)
+    {
+        Cover = p.Tall is { } t ? [Catalogue.Sized(t, 480)] : p.Square is { } q ? [Catalogue.Sized(q, 480)] : [],
+        Hero = p.Wide is { } w ? [Catalogue.Sized(w, 1920)] : [],
+        Size = p.Size,
+        Genre = p.Kind.Length > 0 ? p.Kind : null,
+        Liked = (int)Math.Round(p.Rating * 20),
+        Facts = [.. new[] { p.Released?.Year.ToString(), p.Maker, _pass.Contains(p.Id) ? "Game Pass" : null }.OfType<string>().Where(f => f.Length > 0)],
+    };
+
+    // ---- What can be done ----
+
+    private Installed? HereOf(string id) => _here.FirstOrDefault(g => string.Equals(NumberOf(g) ?? g.Family, id, StringComparison.OrdinalIgnoreCase));
+
+    public IReadOnlyList<GameAction> Actions(ShelfGame game)
+    {
+        var can = new List<GameAction>();
+        if (HereOf(game.Id) is { } here) can.Add(new("Play", MenuIcons.Play, () => Play(game, here)));
+        if (game.Id.Length == 12)
+            can.Add(game.Here ? new("Manage in the Xbox app", MenuIcons.Settings, () => Page(game))
+                : game.Coming ? new("Show in the Xbox app", MenuIcons.Leave, () => Page(game))
+                : new("Install in the Xbox app", MenuIcons.Update, () => Page(game)));
+        return can;
+    }
+
+    private void Play(ShelfGame game, Installed here)
+    {
+        Shelf?.Play(game, () => { if (_pc.Start(here) is { } why) throw new InvalidOperationException(why); }, () => _pc.Runs(here), time =>
+        {
+            _played.Add(here.Family, DateTime.UtcNow - time, DateTime.UtcNow);
+            Refresh();
+        });
+    }
+
+    private void Page(ShelfGame game)
+    {
+        if (!_pc.OpenPage(game.Id)) _host.Open(new MessageScreen("The Xbox app did not open", "Check that it is installed and up to date.", ("OK", _host.CloseScreen)));
+    }
+
+    public Task<GameAbout?> About(ShelfGame game, CancellationToken ct) => Task.FromResult(_products.TryGetValue(game.Id, out var p) ? new GameAbout(p.About, [.. p.Scenes.Select(s => Catalogue.Sized(s, 960))], []) : null);
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _timer.Stop();
+        _catalogue.Dispose();
+    }
+}

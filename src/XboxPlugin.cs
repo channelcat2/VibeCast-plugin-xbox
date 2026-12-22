@@ -1,0 +1,29 @@
+namespace VibeCast.Xbox;
+
+/// <summary>The PC games of the Xbox app as an app of VibeCast.</summary>
+public sealed class XboxPlugin : IPlugin
+{
+    private XboxStore? _store;
+    private Shelf.Shelf? _shelf;
+
+    public void Start(IPluginHost host)
+    {
+        IPc pc = new Pc(host.Log);
+#if DEBUG
+        // Invented games, so that a test run never touches a real one.
+        if (Environment.GetEnvironmentVariable("VIBECAST_XBOX_MOCK") is { Length: > 0 } mock) pc = new MockPc(mock, host.Log);
+#endif
+        _store = new XboxStore(host, pc, new Catalogue(host.Data, host.Log), new Played(host.Data, host.Log));
+        _store.Shelf = _shelf = new Shelf.Shelf(host, _store);
+        host.AddApp(new PluginApp("xbox", new Look("Xbox games", "PC games and Game Pass", Look.Rgb(0x0B3D0B), Look.Rgb(0x2E9E2E), Look.Rgb(0x9BE09B),
+            [("M12 2A10 10 0 0 0 5.6 4.3C7.6 4 10 5.4 12 7 14 5.4 16.4 4 18.4 4.3A10 10 0 0 0 12 2M4.3 5.6A10 10 0 0 0 4.9 19C5.4 15.6 7.6 12 10 9.2 7.8 7 5.7 5.6 4.3 5.6M19.7 5.6C18.3 5.6 16.2 7 14 9.2 16.4 12 18.6 15.6 19.1 19A10 10 0 0 0 19.7 5.6M12 11.2C9.4 13.6 6.8 17.4 6.6 20.4A10 10 0 0 0 17.4 20.4C17.2 17.4 14.6 13.6 12 11.2", 1)]),
+            () => new Shelf.ShelfScreen(_shelf)));
+    }
+
+    public void Stop()
+    {
+        _shelf?.Dispose();
+        _store?.Dispose();
+        (_shelf, _store) = (null, null);
+    }
+}

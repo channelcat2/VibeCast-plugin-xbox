@@ -1,0 +1,117 @@
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Reflection;
+using VibeCast.Shelf;
+using Xunit;
+
+namespace VibeCast.Xbox.Tests;
+
+public sealed class StoreTests : IDisposable
+{
+    private const string Mine = "9AAAAAAAAAA1", Pass = "9AAAAAAAAAA2", Coming = "9AAAAAAAAAA3", Tool = "9AAAAAAAAAA4";
+    private readonly string _folder = Directory.CreateTempSubdirectory("vibecast-xbox-").FullName;
+    public void Dispose() => Directory.Delete(_folder, true);
+
+    public class Host : DispatchProxy
+    {
+        public List<string> Said { get; } = [];
+        protected override object? Invoke(MethodInfo? m, object?[]? a)
+        {
+            if (m!.Name == "Later") ((Action)a![0]!)();
+            else if (m.Name == "Log") lock (Said) Said.Add((string)a![0]!);
+            else if (m.Name != "Open") throw new NotSupportedException(m.Name);
+            return null;
+        }
+    }
+
+    private sealed class FakePc : IPc
+    {
+        public bool HasApp { get; set; } = true;
+        public List<Installed> Here = [];
+        public List<Fetching> Queue = [];
+        public List<string> Did { get; } = [];
+        public List<Installed> Games() => Here;
+        public List<Fetching> Fetches() => Queue;
+        public LastRun? Last(string family) => new(new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), TimeSpan.FromMinutes(70));
+        public string? Start(Installed game) { Did.Add("start " + game.Start); return null; }
+        public bool Runs(Installed game) => false;
+        public bool OpenPage(string store) { Did.Add("page " + store); return true; }
+        public bool OpenApp() => true;
+    }
+
+    private sealed class Net(bool on) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage m, CancellationToken ct)
+        {
+            var url = m.RequestUri!.AbsoluteUri;
+            if (!on) throw new HttpRequestException("off");
+            var body = url.Contains("/sigls/") ? $$"""[{"id":"{{Pass}}"}]""" : url.Contains("/lookup") ? """{"Products":[]}"""
+                : "{\"Products\":[" + string.Join(',', new[] { (Mine, "The Anvil"), (Pass, "Cove"), (Coming, "Boat") }.Where(p => url.Contains(p.Item1)).Select(p => PartsTests.Product(p.Item1, p.Item2))) + "]}";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+        }
+    }
+
+    private static Installed Game(string id) => new("Fam." + id, $"Fam.{id}!Game", "From the PC", id, @"C:\XboxGames\X", @"C:\icon.png", DateTime.UtcNow);
+
+    private async Task<XboxStore> Seen(FakePc pc, bool net, Func<XboxStore, bool> until)
+    {
+        var store = new XboxStore(DispatchProxy.Create<IPluginHost, Host>(), pc, new Catalogue(_folder, _ => { }, new Net(net)), new Played(_folder, _ => { }));
+        store.Refresh();
+        for (var i = 0; i < 200 && !until(store); i++) await Task.Delay(20);
+        Assert.True(until(store));
+        return store;
+    }
+
+    [Fact]
+    public async Task Games_come_together_from_all_sides()
+    {
+        var pc = new FakePc { Here = [Game(Mine)], Queue = [new(Coming, "x", Stage.Downloading, 0.25, 10L << 30, 40L << 30, false), new(Tool, "tool", Stage.Waiting, 0, 0, 1, true)] };
+        using var store = await Seen(pc, true, s => s.Games.Count == 3);
+        Assert.Equal(["The Anvil", "Boat", "Cove"], store.Games.Select(g => g.Title)); // Without the tool, and sorted without "The".
+        var (anvil, boat, cove) = (store.Games[0], store.Games[1], store.Games[2]);
+        Assert.Equal((GameState.Ready, 70), (anvil.State, anvil.Minutes));
+        Assert.Equal((GameState.Installing, 0.25, "10 GB of 40 GB"), (boat.State, boat.Share!.Value, boat.Detail));
+        Assert.Equal(GameState.Away, cove.State);
+        Assert.Contains("Game Pass", cove.Facts);
+        Assert.DoesNotContain("Game Pass", anvil.Facts);
+        Assert.Equal("https://store-images.s-microsoft.com/image/tall?w=480&q=85", cove.Cover[0]);
+        Assert.Equal("Play", store.Actions(anvil)[0].Label);
+        store.Actions(cove)[0].Do();
+        Assert.Equal(["page " + Pass], pc.Did);
+        Assert.Null(store.Problem);
+    }
+
+    [Fact]
+    public async Task An_update_keeps_a_game_playable_until_it_is_under_way()
+    {
+        var pc = new FakePc { Here = [Game(Mine)], Queue = [new(Mine, "x", Stage.Waiting, 0, 0, 1, true)] };
+        using var store = await Seen(pc, true, s => s.Games.Any(g => g.Id == Mine));
+        Assert.Equal(GameState.Update, store.Games.Single(g => g.Id == Mine).State);
+    }
+
+    [Fact]
+    public async Task Installed_games_are_there_without_the_internet()
+    {
+        using var store = await Seen(new FakePc { Here = [Game(Mine)] }, false, s => s.Games.Count == 1);
+        Assert.Equal(("From the PC", GameState.Ready), (store.Games[0].Title, store.Games[0].State));
+        Assert.Equal([@"C:\icon.png"], store.Games[0].Cover);
+    }
+
+    [Fact]
+    public async Task What_is_missing_is_said()
+    {
+        using var store = await Seen(new FakePc { HasApp = false }, false, s => s.Looked);
+        Assert.Equal("The Xbox app is missing", store.Problem?.Title);
+        Assert.NotNull(store.Remedy);
+        using var off = await Seen(new FakePc(), false, s => s.Looked);
+        Assert.StartsWith("Can't reach", off.Problem?.Title);
+    }
+
+    [Theory]
+    [InlineData(500, "0 KB")]
+    [InlineData(5L << 20, "5 MB")]
+    [InlineData(1610612736, "1.5 GB")]
+    [InlineData(40L << 30, "40 GB")]
+    public void Sizes_read_well(long bytes, string said) => Assert.Equal(said, XboxStore.Bytes(bytes).Replace(',', '.'));
+}
