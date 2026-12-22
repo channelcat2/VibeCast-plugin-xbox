@@ -344,6 +344,12 @@
         <member name="P:VibeCast.Option.Do">
             <summary>What OK does, when there is no choice to make.</summary>
         </member>
+        <member name="P:VibeCast.Option.Page">
+            <summary>The section of the settings that OK opens.</summary>
+        </member>
+        <member name="P:VibeCast.Option.Of">
+            <summary>The apps it is about, by their ids. It is among their own settings too.</summary>
+        </member>
         <member name="P:VibeCast.Option.Picture">
             <summary>Shown above the explanation in place of the icon, and drawn again after each change.</summary>
         </member>
