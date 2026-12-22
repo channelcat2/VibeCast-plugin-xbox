@@ -169,21 +169,36 @@ internal sealed class RunSteps(long begun, bool visit = false, bool tells = fals
 /// </summary>
 internal sealed class Stand(IPluginHost host)
 {
-    /// <summary>A test run, which never takes the keyboard from whoever uses the PC. On a Windows desktop of its own it may.</summary>
-    public static readonly bool Quiet = Environment.GetEnvironmentVariable("VIBECAST_WINDOW") is { Length: > 0 } && !IsUnseen();
+    /// <summary>
+    /// A test run, which never takes the keyboard from whoever uses the PC. On a Windows desktop of its own it may, and with VIBECAST_DESKTOP=current,
+    /// which somebody has asked for.
+    /// </summary>
+    public static readonly bool Quiet = Environment.GetEnvironmentVariable("VIBECAST_WINDOW") is { Length: > 0 }
+        && Environment.GetEnvironmentVariable("VIBECAST_DESKTOP") != "current" && !IsUnseen();
     private readonly DispatcherTimer _again = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private int _tries;
     private bool _ready, _covers;
 
     private nint Ours => new WindowInteropHelper(host.Window).Handle;
 
-    /// <summary>Above all others, without taking the keyboard.</summary>
+    /// <summary>
+    /// Above all others, without taking the keyboard. Windows only does that for a program that may come to the front, and says nothing when it doesn't.
+    /// The client takes that right with its first window, so this comes before it is asked for anything.
+    /// </summary>
     public void Cover()
     {
         if (Quiet) return;
         _covers = true;
         SetWindowPos(Ours, -1, 0, 0, 0, 0, 0x13);
+        if (Above) return;
+        Nudge();
+        SetWindowPos(Ours, -1, 0, 0, 0, 0, 0x13);
     }
+
+    private bool Above => (GetWindowLongW(Ours, -20) & 8) != 0;
+
+    /// <summary>Tries again when it should lie above all others and doesn't.</summary>
+    public void Keep() { if (_covers && !Above) Cover(); }
 
     /// <summary>One window among others again, and right behind this one.</summary>
     /// <param name="front">It also gets the keyboard.</param>
@@ -393,7 +408,10 @@ internal sealed class GameRun : IDisposable
         _tick.Tick += (_, _) => Look();
     }
 
-    public void Begin() { if (Place is null) _stand.Cover(); _tick.Start(); }
+    /// <summary>Hides what is about to come up. Before the client hears of it.</summary>
+    public void Cover() { if (Place is null) _stand.Cover(); }
+
+    public void Begin() => _tick.Start();
 
     public void Fail(string why)
     {
@@ -441,6 +459,7 @@ internal sealed class GameRun : IDisposable
             case Step.HandOver: _stand.Behind(window, whose != InFront.Game); break;
             case Step.ShowClient: ShowClient(); break;
             case Step.ShowOther: _stand.Behind(front, false); break;
+            default: _stand.Keep(); break;
         }
         // While the game has the screen, twice a second is enough.
         _tick.Interval = TimeSpan.FromMilliseconds(Shown && whose == InFront.Game ? 1000 : 250);

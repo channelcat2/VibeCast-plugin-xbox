@@ -134,6 +134,7 @@ internal sealed class Shelf : IDisposable
         Run?.Dispose();
         Run = new GameRun(Host, game, how);
         Host.Open(new RunScreen(this, Run));
+        Run.Cover();
         try { how.Start(); }
         catch (Exception e) { Host.Log($"{game.Title} was not started: {e}"); Run.Fail(e.Message); return; }
         Run.Begin();
