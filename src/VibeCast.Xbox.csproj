@@ -9,6 +9,7 @@
     <Reference Include="VibeCast.Sdk" HintPath="..\lib\VibeCast.Sdk.dll" Private="false" />
     <Reference Include="VibeCast.Core" HintPath="..\lib\VibeCast.Core.dll" Private="false" />
     <Content Include="..\plugin.json" Link="plugin.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\tile\*" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- VibeCast has both, and gives plugins its own. They would add 25 MB. -->
   <Target Name="WithoutWindows" AfterTargets="Build">
