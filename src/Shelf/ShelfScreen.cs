@@ -187,16 +187,19 @@ internal sealed class ShelfScreen : Screen
     /// <summary>The same games, with news about some of them, such as how far a download is.</summary>
     private void Again(List<Line> lines)
     {
+        var covers = false;
         for (var i = 0; i < lines.Count; i++)
         {
             var (l, fresh) = (_all[i], lines[i].Games);
             for (var c = 0; c < fresh.Count; c++)
             {
                 if (ReferenceEquals(l.Games[c], fresh[c])) continue;
+                covers |= !ReferenceEquals(l.Games[c].Cover, fresh[c].Cover) && !l.Games[c].Cover.SequenceEqual(fresh[c].Cover);
                 l.Games[c] = fresh[c];
                 if (l.Cards.TryGetValue(c, out var card)) card.Show(fresh[c], _shelf.Pictures.Cover(fresh[c]), true);
             }
         }
+        if (covers) Ahead();
         TellState(true);
     }
 
