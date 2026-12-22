@@ -11,6 +11,7 @@ namespace VibeCast.Xbox;
 /// <summary>A game that is on this PC. Start is what Windows starts it by. Store is its number there, when it says one.</summary>
 internal sealed record Installed(string Family, string Start, string Name, string? Store, string Folder, string? Icon, DateTime Since);
 
+internal enum Turn { Pause, GoOn, Stop }
 internal enum Stage { Waiting, Downloading, Installing, Paused, Failed }
 
 /// <summary>Something Windows is fetching: how far it is, from 0 to 1, and how much that is.</summary>
@@ -30,8 +31,17 @@ internal interface IPc
     /// <summary>Starts a game. Says what went wrong, or null.</summary>
     string? Start(Installed game);
     bool Runs(Installed game);
+    /// <summary>Whether this process belongs to the game.</summary>
+    bool Mine(Installed game, int process);
     /// <summary>Has Windows install a game that is free. Says what went wrong, or null once it is in the queue.</summary>
-    Task<string?> Install(string store);
+    /// <param name="free">It is had for nothing, and may first have to be added to the account. Otherwise the account has to have it already, by Game Pass or bought.</param>
+    Task<string?> Install(string store, bool free);
+    /// <summary>Looks for a newer version of a game and fetches it. True when there is one, false when not, and null when Windows does not say.</summary>
+    Task<bool?> Update(string store);
+    /// <summary>Changes something that is being fetched. Says what went wrong, or null.</summary>
+    string? Change(string store, Turn turn);
+    /// <summary>Takes a game off the PC. Says what went wrong, or null.</summary>
+    Task<string?> Remove(Installed game);
     /// <summary>The page of a game in the Xbox app, where it is installed. False when it did not open.</summary>
     bool OpenPage(string store);
     bool OpenApp();
@@ -103,16 +113,53 @@ internal sealed partial class Pc(Action<string> log) : IPc
         catch (COMException e) { log($"installs can't be read now: {e.Message}"); return []; }
     }
 
-    /// <summary>The way the store app goes: a free game is added to the account that the store is signed in with, and then fetched.</summary>
-    public async Task<string?> Install(string store)
+    /// <summary>
+    /// The way the store app goes: a free game is added to the account that the store is signed in with, and then fetched. Nothing is ever bought here:
+    /// without a right to the game Windows refuses.
+    /// </summary>
+    public async Task<string?> Install(string store, bool free)
     {
         try
         {
             _queue ??= new AppInstallManager();
-            var got = await _queue.GetFreeUserEntitlementAsync(store, "", "");
-            if (got.Status != GetEntitlementStatus.Succeeded) return $"the store did not give it: {got.Status}";
+            if (free)
+            {
+                var got = await _queue.GetFreeUserEntitlementAsync(store, "", "");
+                if (got.Status != GetEntitlementStatus.Succeeded) return $"the store did not give it: {got.Status}";
+            }
             var items = await _queue.StartProductInstallAsync(store, "", "", "VibeCast", false, false, "", null);
             return items.Count > 0 ? null : "nothing came into the queue";
+        }
+        catch (Exception e) when (e is COMException or UnauthorizedAccessException or ArgumentException or InvalidOperationException) { return $"0x{e.HResult:X8} {e.Message}"; }
+    }
+
+    public async Task<bool?> Update(string store)
+    {
+        try { return await (_queue ??= new AppInstallManager()).SearchForUpdatesAsync(store, "") is not null; }
+        catch (Exception e) when (e is COMException or UnauthorizedAccessException or ArgumentException or InvalidOperationException) { log($"no word about an update of {store}: 0x{e.HResult:X8} {e.Message}"); return null; }
+    }
+
+    public string? Change(string store, Turn turn)
+    {
+        try
+        {
+            _queue ??= new AppInstallManager();
+            if (turn == Turn.Pause) _queue.Pause(store);
+            else if (turn == Turn.GoOn) _queue.Restart(store);
+            else _queue.Cancel(store);
+            return null;
+        }
+        catch (Exception e) when (e is COMException or UnauthorizedAccessException or ArgumentException or InvalidOperationException) { return $"0x{e.HResult:X8} {e.Message}"; }
+    }
+
+    /// <summary>As the settings of Windows do it.</summary>
+    public async Task<string?> Remove(Installed game)
+    {
+        try
+        {
+            foreach (var package in _packages.FindPackagesForUser("", game.Family).ToList())
+                if ((await _packages.RemovePackageAsync(package.Id.FullName)).ExtendedErrorCode is { } e) return $"0x{e.HResult:X8} {e.Message}";
+            return null;
         }
         catch (Exception e) when (e is COMException or UnauthorizedAccessException or ArgumentException or InvalidOperationException) { return $"0x{e.HResult:X8} {e.Message}"; }
     }
@@ -153,28 +200,29 @@ internal sealed partial class Pc(Action<string> log) : IPc
     /// </summary>
     public bool Runs(Installed game)
     {
-        foreach (var p in Process.GetProcesses())
-            using (p)
+        var all = Process.GetProcesses();
+        try { return all.Any(p => Mine(game, p.Id)); }
+        finally { foreach (var p in all) p.Dispose(); }
+    }
+
+    public bool Mine(Installed game, int process)
+    {
+        if (process <= 4) return false;
+        var handle = OpenProcess(0x1000, false, process); // Only asks what it is.
+        if (handle == 0) return false;
+        try
+        {
+            var length = 0;
+            if (GetPackageFamilyName(handle, ref length, null) == 122 && length is > 1 and < 300)
             {
-                if (p.Id <= 4) continue;
-                var handle = OpenProcess(0x1000, false, p.Id); // Only asks what it is.
-                if (handle == 0) continue;
-                try
-                {
-                    var length = 0;
-                    if (GetPackageFamilyName(handle, ref length, null) == 122 && length is > 1 and < 300)
-                    {
-                        var family = new char[length];
-                        if (GetPackageFamilyName(handle, ref length, family) == 0 && new string(family, 0, length - 1).Equals(game.Family, StringComparison.OrdinalIgnoreCase)) return true;
-                        continue;
-                    }
-                    var path = new char[1024];
-                    var size = path.Length;
-                    if (QueryFullProcessImageNameW(handle, 0, path, ref size) && Inside(new string(path, 0, size), game.Folder)) return true;
-                }
-                finally { CloseHandle(handle); }
+                var family = new char[length];
+                return GetPackageFamilyName(handle, ref length, family) == 0 && new string(family, 0, length - 1).Equals(game.Family, StringComparison.OrdinalIgnoreCase);
             }
-        return false;
+            var path = new char[1024];
+            var size = path.Length;
+            return QueryFullProcessImageNameW(handle, 0, path, ref size) && Inside(new string(path, 0, size), game.Folder);
+        }
+        finally { CloseHandle(handle); }
     }
 
     internal static bool Inside(string file, string folder) => folder.Length > 3 && file.StartsWith(folder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);

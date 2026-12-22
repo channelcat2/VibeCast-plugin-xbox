@@ -31,12 +31,17 @@ public sealed class StoreTests : IDisposable
         public List<Installed> Here = [];
         public List<Fetching> Queue = [];
         public List<string> Did { get; } = [];
+        public bool Refuses;
         public List<Installed> Games() => Here;
         public List<Fetching> Fetches() => Queue;
         public LastRun? Last(string family) => new(new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), TimeSpan.FromMinutes(70));
         public string? Start(Installed game) { Did.Add("start " + game.Start); return null; }
         public bool Runs(Installed game) => false;
-        public Task<string?> Install(string store) { Did.Add("install " + store); return Task.FromResult<string?>(null); }
+        public bool Mine(Installed game, int process) => false;
+        public Task<bool?> Update(string store) { Did.Add("update " + store); return Task.FromResult<bool?>(true); }
+        public string? Change(string store, Turn turn) { Did.Add($"{turn} {store}"); return null; }
+        public Task<string?> Remove(Installed game) { Did.Add("remove " + game.Family); return Task.FromResult<string?>(null); }
+        public Task<string?> Install(string store, bool free) { Did.Add((free ? "get " : "install ") + store); if (Refuses) Queue = [new(store, "x", Stage.Failed, 0, 0, 0, false)]; return Task.FromResult<string?>(null); }
         public bool OpenPage(string store) { Did.Add("page " + store); return true; }
         public bool OpenApp() => true;
     }
@@ -78,7 +83,11 @@ public sealed class StoreTests : IDisposable
         Assert.DoesNotContain("Game Pass", anvil.Facts);
         Assert.Equal("https://store-images.s-microsoft.com/image/tall?w=480&q=85", cove.Cover[0]);
         Assert.Equal("Play", store.Actions(anvil)[0].Label);
-        Assert.Equal("Install in the Xbox app", store.Actions(cove)[0].Label);
+        Assert.Equal(["Install", "Show in the Xbox app"], store.Actions(cove).Select(a => a.Label));
+        Assert.Equal(["Pause", "Stop the download", "Show in the Xbox app"], store.Actions(boat).Select(a => a.Label));
+        store.Actions(boat)[0].Do();
+        for (var i = 0; i < 100 && pc.Did.Count == 0; i++) await Task.Delay(20);
+        Assert.Equal(["Pause " + Coming], pc.Did);
         Assert.Equal([cove], store.Games.Where(store.Filters.Single(f => f.Id == "pass").Has));
         Assert.Null(store.Problem);
         store.ShowPass = false;
@@ -87,18 +96,39 @@ public sealed class StoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Only_free_games_are_installed_from_here()
+    public async Task Games_are_installed_from_here_and_free_ones_are_added_to_the_account()
     {
         var pc = new FakePc();
         using var store = await Seen(pc, true, s => s.Games.Count == 1);
-        Assert.Equal(["Install in the Xbox app"], store.Actions(store.Games[0]).Select(a => a.Label));
+        // Windows takes it into the queue and refuses it there, so the Xbox app has to do it.
+        pc.Refuses = true;
+        store.Actions(store.Games[0])[0].Do();
+        for (var i = 0; i < 100 && pc.Did.Count < 2; i++) await Task.Delay(20);
+        Assert.Equal(["install " + Pass, "Stop " + Pass], pc.Did);
+        (pc.Refuses, pc.Queue) = (false, []);
+        pc.Did.Clear();
         Directory.Delete(_folder, true); // What was read before is remembered there.
         Directory.CreateDirectory(_folder);
-        using var again = await Seen(pc, true, s => s.Games.Count == 1 && s.Actions(s.Games[0]).Count == 2, free: true);
+        using var again = await Seen(pc, true, s => s.Games.Count == 1, free: true);
         Assert.Equal(["Install", "Show in the Xbox app"], again.Actions(again.Games[0]).Select(a => a.Label));
         again.Actions(again.Games[0])[0].Do();
         for (var i = 0; i < 100 && pc.Did.Count == 0; i++) await Task.Delay(20);
-        Assert.Equal(["install " + Pass], pc.Did);
+        Assert.Equal(["get " + Pass], pc.Did);
+    }
+
+    [Fact]
+    public void A_start_waits_for_an_update_that_is_under_way()
+    {
+        var pc = new FakePc { Queue = [new(Mine, "x", Stage.Downloading, 0.5, 5L << 30, 10L << 30, true)] };
+        var launch = new XboxLaunch(pc, Game(Mine), Mine);
+        launch.Start();
+        Assert.Empty(pc.Did);
+        var news = launch.Look();
+        Assert.Equal((0.5, true), (news.Share!.Value, news.Loading));
+        Assert.Contains("5.0 GB of 10 GB", news.Words!.Replace(',', '.').Replace("update.", "update"));
+        pc.Queue = [];
+        launch.Look();
+        Assert.Equal(["start Fam." + Mine + "!Game"], pc.Did);
     }
 
     [Fact]

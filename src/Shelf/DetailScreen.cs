@@ -138,7 +138,7 @@ internal sealed class DetailScreen : Screen
         _state.Text = Pieces.State(_game) is { } s ? s + (_game.Detail is null ? "" : "  ·  " + _game.Detail) : "";
         _state.Foreground = _game.State == GameState.Away ? Ui.Dim : Ui.Accent;
         _state.Visibility = _state.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        _bar.Visibility = _game.Coming ? Visibility.Visible : Visibility.Collapsed;
+        _bar.Visibility = _game.Loads ? Visibility.Visible : Visibility.Collapsed;
         _bar.Show(_game.Share ?? 0, moving);
         var can = _shelf.Store.Actions(_game);
         var buttons = string.Join('|', can.Select(a => a.Label));
@@ -163,14 +163,16 @@ internal sealed class DetailScreen : Screen
     }
 }
 
-/// <summary>Stands behind a game: while it starts, while it runs, and for a moment after it.</summary>
+/// <summary>Stands behind a game: while it starts, while it runs, and for a moment after it. Says what is going on until its window is there.</summary>
 internal sealed class RunScreen : Screen
 {
     private readonly Shelf _shelf;
     private readonly GameRun _run;
     private readonly HeroBack _back = new(1080, 0.5);
     private readonly TextBlock _title, _detail = Ui.Label("", 25, Pieces.Words, maxWidth: 1100);
-    private readonly ChipRow _chips = new() { Active = true, Margin = new Thickness(0, 40, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly Pieces.Bar _bar = new(8) { Width = 620, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 26, 0, 0) };
+    private readonly ChipRow _chips = new() { Active = true, Margin = new Thickness(0, 40, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Height = 60 };
+    private string _buttons = "";
     private bool _closed;
 
     public RunScreen(Shelf shelf, GameRun run)
@@ -180,8 +182,8 @@ internal sealed class RunScreen : Screen
         Children.Add(_back);
         _title = Ui.Label("", 52, bold: true, maxWidth: 1400);
         foreach (var t in new[] { _title, _detail }) (t.HorizontalAlignment, t.TextAlignment) = (HorizontalAlignment.Center, TextAlignment.Center);
-        var words = Ui.Stack(_title, _detail.Margin(0, 16, 0, 0), _chips);
-        (words.VerticalAlignment, words.Margin) = (VerticalAlignment.Bottom, new Thickness(0, 0, 0, 130));
+        var words = Ui.Stack(_title, _detail.Margin(0, 16, 0, 0), _bar, _chips);
+        (words.VerticalAlignment, words.Margin) = (VerticalAlignment.Bottom, new Thickness(0, 0, 0, 110));
         Children.Add(words);
         _back.Show(shelf.Pictures.Load(run.Game.Hero, ShelfScreen.HeroWidth(shelf, this)));
         _run.Changed += Paint;
@@ -190,32 +192,66 @@ internal sealed class RunScreen : Screen
 
     /// <summary>Nothing is downloaded and no notice comes up.</summary>
     public override bool Busy => !_run.Over;
+    public override bool Behind => !_run.Over;
 
     private void Paint()
     {
         if (_closed) return;
-        _chips.Clear();
-        var place = _run.Place;
+        var (place, title, news) = (_run.Place, _run.Game.Title, _run.News);
+        double? share = null;
+        var can = new List<(string Label, Action Do)>();
         switch (_run.Phase)
         {
-            case RunPhase.Starting:
-                (_title.Text, _detail.Text) = (place is null ? $"Starting {_run.Game.Title}" : $"Opening {place}", place is null && _run.Game.State == GameState.Update ? "Its update is loaded first, which can take a while." : "One moment.");
-                break;
-            case RunPhase.Playing:
-                (_title.Text, _detail.Text) = (place is null ? $"{_run.Game.Title} is running" : $"{place} is open", place is null ? "It goes on while you are here." : $"Go on there with {_run.Game.Title}.");
-                _chips.Add(place is null ? "Back to the game" : $"Back to {place}", _run.Return, 26);
-                _chips.Add(place is null ? "Leave it running" : "Close this", _shelf.Host.CloseScreen, 26);
-                break;
             case RunPhase.Failed:
-                (_title.Text, _detail.Text) = (place is null ? $"{_run.Game.Title} did not start" : $"{place} did not open", _run.Why ?? "");
-                _chips.Add("OK", _shelf.Host.CloseScreen, 26);
+                (_title.Text, _detail.Text) = (place is null ? $"{title} did not start" : $"{place} did not open", _run.Why ?? "");
+                can.Add(("OK", _shelf.Host.CloseScreen));
+                if (news.Remedy is { } r) can.Add((r.Label, () => { _shelf.Host.CloseScreen(); r.Do(); }));
+                if (place is null && _run.Client.Length > 0) can.Add(($"Look in {_run.Client}", _run.ShowClient));
                 break;
-            default:
+            case RunPhase.Ended when _run.Saving:
+                (_title.Text, _detail.Text) = (title, news.Words ?? "Your progress is being saved.");
+                can.Add(("Go on", _shelf.Host.CloseScreen));
+                break;
+            case RunPhase.Ended:
                 // Later, for this may be in the middle of its start.
                 _shelf.Host.Later(() => { if (!_closed && IsVisible) _shelf.Host.CloseScreen(); });
+                return;
+            case RunPhase.Playing when place is not null:
+                (_title.Text, _detail.Text) = ($"{place} is open", $"Go on there with {title}.");
+                can.Add(($"Back to {place}", _run.Return));
+                can.Add(("Close this", _shelf.Host.CloseScreen));
+                break;
+            case RunPhase.Playing when _run.Shown:
+                (_title.Text, _detail.Text) = ($"{title} is running", "It goes on while you are here.");
+                can.Add(("Back to the game", _run.Return));
+                can.Add(("Leave it running", _shelf.Host.CloseScreen));
+                can.Add(("Close the game", AskClose));
+                break;
+            default:
+                if (place is not null) { (_title.Text, _detail.Text) = ($"Opening {place}", "One moment."); break; }
+                if (news.Asks is { } asks)
+                {
+                    (_title.Text, _detail.Text) = ($"{_run.Client} has a question", asks);
+                    can.Add(($"Answer in {_run.Client}", _run.ShowClient));
+                    break;
+                }
+                (_title.Text, _detail.Text, share) = ($"Starting {title}", news.Words ?? "One moment.", news.Share);
+                if (news.Loading) can.Add(("Look around meanwhile", _shelf.Host.CloseScreen));
+                if (_run.Slow && _run.Client.Length > 0) can.Add(($"Look in {_run.Client}", _run.ShowClient));
                 break;
         }
+        _bar.Visibility = share is null ? Visibility.Collapsed : Visibility.Visible;
+        _bar.Show(share ?? 0, true);
+        var buttons = string.Join('|', can.Select(c => c.Label));
+        if (buttons == _buttons) return;
+        _buttons = buttons;
+        _chips.Clear();
+        foreach (var (label, act) in can) _chips.Add(label, act, 26);
+        _chips.Focus(0);
     }
+
+    private void AskClose() => _shelf.Host.Open(new MessageScreen($"Close {_run.Game.Title}?", "What you did since it was last saved is lost, as when you close its window.",
+        ("Keep playing", () => { _shelf.Host.CloseScreen(); _run.Return(); }), ("Close it", () => { _shelf.Host.CloseScreen(); _run.Close(); })));
 
     /// <summary>The game may have ended while something else was in front.</summary>
     public override void OnShown() => Paint();

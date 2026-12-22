@@ -30,9 +30,13 @@ internal sealed record ShelfGame(string Id, string Title)
     /// <summary>How well people like it, from 0 to 100. For the order of what is recommended.</summary>
     public int Liked { get; init; }
     public (int Done, int Total) Achievements { get; init; }
+    /// <summary>It runs at this moment.</summary>
+    public bool Running { get; init; }
 
     public bool Here => State is GameState.Ready or GameState.Update;
     public bool Coming => State is GameState.Queued or GameState.Installing or GameState.Paused;
+    /// <summary>Something of it is being loaded, so there is a bar to show.</summary>
+    public bool Loads => Coming || State == GameState.Update && Share is not null;
     public string SortTitle { get; } = Sorted(Title);
     public char Letter => SortTitle.Length > 0 && char.IsLetter(SortTitle[0]) ? char.ToUpperInvariant(SortTitle[0]) : '#';
 
@@ -78,6 +82,8 @@ internal interface IGameStore
     /// <summary>Why there is nothing to show, or null. May be shown with <see cref="Remedy"/>.</summary>
     (string Title, string Detail)? Problem { get; }
     GameAction? Remedy { get; }
+    /// <summary>How it is with the program behind it, when that is worth a word at the top of the page, such as "Steam is starting".</summary>
+    string? Notice => null;
     /// <summary>Something in Games is different. On any thread.</summary>
     event Action? Changed;
     /// <summary>A page with its games came or went, so that it need not follow downloads all the time.</summary>
@@ -112,22 +118,23 @@ internal sealed class Shelf : IDisposable
     public double High => Math.Max(700, Host.ViewSize.Height / Math.Max(0.1, Host.UiScale));
     public ShelfGame? Of(string id) => Store.Games.FirstOrDefault(g => g.Id == id);
 
-    /// <summary>Starts a game and stays with it until it ends.</summary>
-    /// <param name="start">Asks for the game to be started. May throw, with words for the screen.</param>
-    /// <param name="alive">Whether it runs. Asked twice a second, on another thread.</param>
-    /// <param name="ended">How long somebody played, after it ended.</param>
-    public void Play(ShelfGame game, Action start, Func<bool> alive, Action<TimeSpan>? ended = null)
+    /// <summary>A game started from here has the screen, so nobody looks at the pages.</summary>
+    public bool Away => Run is { Phase: RunPhase.Playing, Place: null, Shown: true } && !Host.Window.IsActive;
+
+    /// <summary>Starts a game and stays with it until it ends. Start may throw, with words for the screen.</summary>
+    public void Play(ShelfGame game, Launch how)
     {
+        if (Run is { Phase: RunPhase.Starting, Place: null } coming && coming.Game.Id == game.Id) { Host.Open(new RunScreen(this, coming)); return; }
         if (Run is { Phase: RunPhase.Playing, Place: null } still)
         {
-            if (still.Game.Id == game.Id) { still.Return(); return; }
-            Host.Open(new MessageScreen($"{still.Game.Title} is still running", "Close it first, or go back to it.", ($"Back to {still.Game.Title}", () => { Host.CloseScreen(); still.Return(); }), ("OK", Host.CloseScreen)));
+            if (still.Game.Id == game.Id) { Host.Open(new RunScreen(this, still)); still.Return(); return; }
+            Host.Open(new MessageScreen($"{still.Game.Title} is still running", "Close it first, or go back to it.", ($"Back to {still.Game.Title}", () => { Host.CloseScreen(); Host.Open(new RunScreen(this, still)); still.Return(); }), ("OK", Host.CloseScreen)));
             return;
         }
         Run?.Dispose();
-        Run = new GameRun(Host, game, alive, ended);
+        Run = new GameRun(Host, game, how);
         Host.Open(new RunScreen(this, Run));
-        try { start(); }
+        try { how.Start(); }
         catch (Exception e) { Host.Log($"{game.Title} was not started: {e}"); Run.Fail(e.Message); return; }
         Run.Begin();
     }
@@ -136,11 +143,12 @@ internal sealed class Shelf : IDisposable
     /// <param name="place">Such as "Steam".</param>
     /// <param name="done">Whether it has happened. Asked twice a second, on another thread.</param>
     /// <param name="after">On the interface thread, when VibeCast is back.</param>
-    public void Visit(string place, ShelfGame game, Action open, Func<bool> done, Action? after = null)
+    /// <param name="programs">The names of its processes.</param>
+    public void Visit(string place, ShelfGame game, Action open, Func<bool> done, Action? after = null, string[]? programs = null)
     {
         if (Run is { Phase: RunPhase.Playing, Place: null }) { Host.Open(new MessageScreen($"{Run.Game.Title} is still running", "Close it first.", ("OK", Host.CloseScreen))); return; }
         Run?.Dispose();
-        Run = new GameRun(Host, game, () => !done(), after is null ? null : _ => after(), place);
+        Run = new GameRun(Host, game, new Launch(open, () => new(!done()), _ => false) { Client = place, Programs = programs ?? [], Ended = after is null ? null : _ => after() }, place);
         Host.Open(new RunScreen(this, Run));
         try { open(); }
         catch (Exception e) { Host.Log($"{place} was not opened: {e}"); Run.Fail(e.Message); return; }

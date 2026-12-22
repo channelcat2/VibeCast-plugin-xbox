@@ -40,6 +40,7 @@ internal sealed class ShelfScreen : Screen
     private readonly ChipRow _chips = new() { Margin = new Thickness(40, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly Border _message = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly Chip _filter;
+    private readonly TextBlock _notice = Pieces.OneLine("", 21, Ui.Dim).Margin(28, 0, 0, 0);
     private ChipRow? _messageChips;
     private List<ShelfGame> _games = [];
     private List<Line> _all = [];
@@ -70,7 +71,8 @@ internal sealed class ShelfScreen : Screen
         _chips.Add("Search", () => _shelf.Host.Open(new SearchScreen(_shelf)), 21);
         _chips.Add("Go to a letter", Letters, 21);
         _chips.Add("Settings", () => _shelf.Host.ShowSettings(_shelf.Host.Manifest.Name), 21);
-        _content.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Height = 60, Margin = new Thickness(Edge, 38, Edge, 0), VerticalAlignment = VerticalAlignment.Top, Children = { name, _chips } });
+        _content.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Height = 60, Margin = new Thickness(Edge, 38, Edge, 0), VerticalAlignment = VerticalAlignment.Top, Children = { name, _chips, _notice } });
+        _notice.VerticalAlignment = VerticalAlignment.Center;
         _content.Children.Add(_hero);
         _lines.RenderTransform = _scroll;
         _view.Children.Add(_lines);
@@ -114,6 +116,7 @@ internal sealed class ShelfScreen : Screen
         var store = _shelf.Store;
         var filter = store.Filters.FirstOrDefault(f => f.Id == _shelf.Filter) ?? store.Filters[0];
         _filter.Label = filter.Name;
+        _notice.Text = store.Notice ?? "";
         var games = _games = [.. store.Games.Where(filter.Has)];
         if (games.Count == 0)
         {
@@ -268,7 +271,7 @@ internal sealed class ShelfScreen : Screen
     }
 
     internal static void ShowActions(Shelf shelf, ShelfGame g) => shelf.Host.ShowMenu(() => shelf.Store.Actions(shelf.Of(g.Id) ?? g).Select(a => new MenuItem(a.Label, a.Do) { Icon = a.Icon }), g.Title,
-        new MenuCard(g.Title, Pieces.State(g) ?? Pieces.History(g), shelf.Pictures.Load(g.Cover, 300), g.Coming ? g.Share ?? 0 : 0));
+        new MenuCard(g.Title, Pieces.State(g) ?? Pieces.History(g), shelf.Pictures.Load(g.Cover, 300), g.Loads ? g.Share ?? 0 : 0));
 
     /// <summary>To another line, to the cover that is nearest to the one in focus.</summary>
     private void Go(int line)
@@ -578,7 +581,7 @@ internal sealed class ShelfScreen : Screen
         _state.Text = Pieces.State(g) is { } s ? s + (g.Detail is null ? "" : "  ·  " + g.Detail) : "";
         _state.Foreground = g.State == GameState.Away ? Ui.Dim : Ui.Accent;
         _state.Visibility = _state.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        _bar.Visibility = g.Coming ? Visibility.Visible : Visibility.Collapsed;
+        _bar.Visibility = g.Loads ? Visibility.Visible : Visibility.Collapsed;
         _bar.Show(g.Share ?? 0, moving);
     }
 
@@ -592,6 +595,7 @@ internal sealed class ShelfScreen : Screen
         private readonly TextBlock _title, _word;
         private readonly Pieces.Bar _bar = new(6) { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(14, 0, 14, 14) };
         private bool _lit, _filled;
+        private string? _from; // What its picture was made from.
 
         public ShelfGame? Game { get; private set; }
         public Line? Line;
@@ -623,7 +627,14 @@ internal sealed class ShelfScreen : Screen
                 _bar.Show(g.Share ?? 0, moving);
             }
             Dim();
-            if (same) return;
+            if (same)
+            {
+                // A better picture may have come, or be on its way. Until then the old one stays.
+                if (_from == g.Cover.FirstOrDefault()) return;
+                if (picture is null) _filled = false;
+                else Fill(picture);
+                return;
+            }
             _filled = false;
             _title.Text = g.Title;
             _title.Visibility = Visibility.Visible;
@@ -642,7 +653,7 @@ internal sealed class ShelfScreen : Screen
 
         private void Fill(BitmapSource picture)
         {
-            _filled = true;
+            (_filled, _from) = (true, Game?.Cover.FirstOrDefault());
             var b = new ImageBrush(picture) { Stretch = Stretch.UniformToFill };
             RenderOptions.SetBitmapScalingMode(b, BitmapScalingMode.Linear);
             b.Freeze();
@@ -654,6 +665,7 @@ internal sealed class ShelfScreen : Screen
                 _wide.Visibility = Visibility.Visible;
                 return;
             }
+            _wide.Visibility = Visibility.Collapsed;
             _title.Visibility = Visibility.Collapsed;
             _box.Background = b;
         }

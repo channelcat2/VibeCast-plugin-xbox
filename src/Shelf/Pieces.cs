@@ -85,11 +85,12 @@ internal static class Pieces
     /// <summary>The state in a few words, such as "Downloading, 43 %". Null for a game that is simply there.</summary>
     public static string? State(ShelfGame g)
     {
+        if (g.Running) return "Running now";
         var share = g.Share is { } s ? $", {Math.Floor(s * 100):0} %" : "";
         return g.State switch
         {
             GameState.Queued => "Waiting to download" + share, GameState.Installing => "Downloading" + share, GameState.Paused => "Paused" + share,
-            GameState.Update => "Update waiting", GameState.Away => "Not installed", _ => null,
+            GameState.Update => g.Share is null ? "Update waiting" : "Loading its update" + share, GameState.Away => "Not installed", _ => null,
         };
     }
 

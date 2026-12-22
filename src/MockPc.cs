@@ -62,7 +62,11 @@ internal sealed class MockPc : IPc
         return null;
     }
     public bool Runs(Installed game) => DateTime.UtcNow < _until;
-    public Task<string?> Install(string store) { _log($"mock: install {store}"); lock (_games) _coming.TryAdd(store, DateTime.UtcNow); return Task.FromResult<string?>(null); }
+    public bool Mine(Installed game, int process) => false;
+    public Task<bool?> Update(string store) { _log($"mock: update {store}"); return Task.FromResult<bool?>(false); }
+    public string? Change(string store, Turn turn) { _log($"mock: {turn} {store}"); lock (_games) if (turn == Turn.Stop) _coming.Remove(store); return null; }
+    public Task<string?> Remove(Installed game) { _log($"mock: remove {game.Family}"); lock (_games) _games.Remove(game); return Task.FromResult<string?>(null); }
+    public Task<string?> Install(string store, bool free) { _log($"mock: install {store}"); lock (_games) _coming.TryAdd(store, DateTime.UtcNow); return Task.FromResult<string?>(null); }
     public bool OpenPage(string store) { _log($"mock: page of {store}"); lock (_games) _coming.TryAdd(store, DateTime.UtcNow); return true; }
     public bool OpenApp() { _log("mock: app"); return true; }
 }

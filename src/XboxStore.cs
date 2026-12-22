@@ -41,7 +41,7 @@ internal sealed class XboxStore : IGameStore, IDisposable
     public XboxStore(IPluginHost host, IPc pc, Catalogue catalogue, Played played)
     {
         (_host, _pc, _catalogue, _played) = (host, pc, catalogue, played);
-        _timer.Tick += (_, _) => Refresh();
+        _timer.Tick += (_, _) => { if (Shelf?.Away != true) Refresh(); }; // A game that has the screen is left in peace.
         Filters =
         [
             new("", "All games", MenuIcons.Rows, _ => true),
@@ -253,21 +253,85 @@ internal sealed class XboxStore : IGameStore, IDisposable
     {
         var can = new List<GameAction>();
         if (HereOf(game.Id) is { } here) can.Add(new("Play", MenuIcons.Play, () => Play(game, here)));
-        if (!game.Here && !game.Coming && _products.GetValueOrDefault(game.Id) is { Free: true }) can.Add(new("Install", MenuIcons.Update, () => Install(game)));
-        if (game.Id.Length == 12)
-            can.Add(game.Here ? new("Manage in the Xbox app", MenuIcons.Settings, () => Page(game))
-                : game.Coming ? new("Show in the Xbox app", MenuIcons.Leave, () => Page(game))
-                : new(can.Count > 0 ? "Show in the Xbox app" : "Install in the Xbox app", can.Count > 0 ? MenuIcons.Leave : MenuIcons.Update, () => Page(game)));
+        var numbered = game.Id.Length == 12;
+        if (_coming.FirstOrDefault(c => c.Store == game.Id) is { } coming)
+        {
+            if (coming.Stage is Stage.Paused or Stage.Failed) can.Add(new("Go on with the download", MenuIcons.Update, () => Change(game, Turn.GoOn)));
+            else if (coming.Stage is Stage.Waiting or Stage.Downloading) can.Add(new("Pause", MenuIcons.Clock, () => Change(game, Turn.Pause)));
+            can.Add(new("Stop the download", MenuIcons.Trash, () => AskStop(game)));
+        }
+        else if (HereOf(game.Id) is { } there)
+        {
+            if (numbered) can.Add(new("Look for an update", MenuIcons.Update, () => Update(game)));
+            can.Add(new("Uninstall", MenuIcons.Trash, () => AskRemove(game, there)));
+        }
+        else if (numbered && !game.Coming)
+            can.Add(new(_pass.Contains(game.Id) || _products.GetValueOrDefault(game.Id) is { Free: true } ? "Install" : "Install, if you own it", MenuIcons.Update, () => Install(game)));
+        if (numbered) can.Add(new("Show in the Xbox app", MenuIcons.Leave, () => Page(game)));
         return can;
     }
 
-    /// <summary>Free games need nobody's consent to a price, so they are fetched right away. Where Windows refuses, the Xbox app is the way.</summary>
+    private void Tell(string title, string detail) => _host.Open(new MessageScreen(title, detail, ("OK", _host.CloseScreen)));
+
+    private async void Change(ShelfGame game, Turn turn)
+    {
+        if (await Task.Run(() => _pc.Change(game.Id, turn)) is { } why)
+        {
+            _host.Log($"{turn} did not work for {game.Title}: {why}");
+            Tell("Windows did not do that", "The Xbox app may still be able to.");
+        }
+        Refresh();
+    }
+
+    private void AskStop(ShelfGame game) => _host.Open(new MessageScreen($"Stop loading {game.Title}?", "What has been loaded so far is thrown away. To go on later, pause it instead.",
+        ("Go on loading", _host.CloseScreen), ("Stop it", () => { _host.CloseScreen(); Change(game, Turn.Stop); })));
+
+    private async void Update(ShelfGame game)
+    {
+        if (!_asked.Add(game.Id)) return;
+        var found = await Task.Run(() => _pc.Update(game.Id));
+        _asked.Remove(game.Id);
+        if (_stop.IsCancellationRequested) return;
+        Refresh();
+        if (found == true) return; // The page shows it now.
+        Tell(found == false ? $"{game.Title} is up to date" : "Windows did not say", found == false ? "There is no newer version of it." : "The Xbox app may know more.");
+    }
+
+    private void AskRemove(ShelfGame game, Installed here) => _host.Open(new MessageScreen($"Uninstall {game.Title}?", "You can install it again at any time. Saved games of a few games are only on this PC, and can be lost.",
+        ("Keep it", _host.CloseScreen), ("Uninstall", () => { _host.CloseScreen(); Remove(game, here); })));
+
+    private async void Remove(ShelfGame game, Installed here)
+    {
+        if (await Task.Run(() => _pc.Remove(here)) is { } why)
+        {
+            _host.Log($"{game.Title} was not removed: {why}");
+            if (!_stop.IsCancellationRequested) Tell($"{game.Title} is still there", "Windows could not remove it. The Xbox app may still be able to.");
+        }
+        Refresh();
+    }
+
+    /// <summary>
+    /// Games that are free, in Game Pass or bought need nobody's consent to a price, so they are fetched right away. Where Windows refuses, for want
+    /// of a membership or because it has to be bought first, the Xbox app is the way.
+    /// </summary>
     private async void Install(ShelfGame game)
     {
         if (!_asked.Add(game.Id)) return;
         try
         {
-            if (await Task.Run(() => _pc.Install(game.Id)) is not { } why) { Refresh(); return; }
+            var free = _products.GetValueOrDefault(game.Id) is { Free: true };
+            var why = await Task.Run(() => _pc.Install(game.Id, free));
+            // It can also come into the queue and be refused there a moment later.
+            for (var i = 0; why is null && !free && i < 12 && !_stop.IsCancellationRequested; i++)
+            {
+                await Task.Delay(500);
+                var item = await Task.Run(() => _pc.Fetches().FirstOrDefault(f => f.Store == game.Id));
+                if (item is { Stage: Stage.Failed }) { why = "it failed in the queue"; await Task.Run(() => _pc.Change(game.Id, Turn.Stop)); }
+                else if (item is { Stage: Stage.Downloading or Stage.Installing }) break;
+                if (i == 0) Refresh();
+            }
+            Refresh();
+            if (why is null) return;
             _host.Log($"{game.Title} was not installed from here: {why}");
             if (!_stop.IsCancellationRequested) Page(game);
         }
@@ -277,19 +341,23 @@ internal sealed class XboxStore : IGameStore, IDisposable
 
     private void Play(ShelfGame game, Installed here)
     {
-        Shelf?.Play(game, () => { if (_pc.Start(here) is { } why) throw new InvalidOperationException(why); }, () => _pc.Runs(here), time =>
+        var launch = new XboxLaunch(_pc, here, game.Id);
+        Shelf?.Play(game, new(launch.Start, launch.Look, id => _pc.Mine(here, id))
         {
-            _played.Add(here.Family, DateTime.UtcNow - time, DateTime.UtcNow);
-            Refresh();
+            Client = "the Xbox app", Programs = Programs,
+            Ended = time => { _played.Add(here.Family, DateTime.UtcNow - time, DateTime.UtcNow); Refresh(); },
         });
     }
+
+    /// <summary>The processes of the Xbox app and of what it opens.</summary>
+    internal static readonly string[] Programs = ["XboxPcApp", "XboxAppServices", "XboxPcTray", "WinStore.App", "GamingServicesUI"];
 
     /// <summary>The page of the game in the Xbox app. VibeCast is back as soon as an install has begun there, or when the app was left.</summary>
     private void Page(ShelfGame game)
     {
         var wants = game is { Here: false, Coming: false };
         Shelf?.Visit("the Xbox app", game, () => { if (!_pc.OpenPage(game.Id)) throw new InvalidOperationException("The Xbox app did not open. Check that it is installed and up to date."); },
-            () => wants && _pc.Fetches().Any(f => f.Store == game.Id && f.Stage != Stage.Failed), Refresh);
+            () => wants && _pc.Fetches().Any(f => f.Store == game.Id && f.Stage != Stage.Failed), Refresh, Programs);
     }
 
     public IReadOnlyList<ShelfFilter> Filters { get; }
