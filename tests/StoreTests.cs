@@ -46,7 +46,7 @@ public sealed class StoreTests : IDisposable
         {
             var url = m.RequestUri!.AbsoluteUri;
             if (!on) throw new HttpRequestException("off");
-            var body = url.Contains("/sigls/") ? $$"""[{"id":"{{Pass}}"}]""" : url.Contains("/lookup") ? """{"Products":[]}"""
+            var body = url.Contains("/sigls/") ? $$"""[{"id":"{{Pass}}"}]""" : url.Contains("/autosuggest") ? $$"""{"Results":[{"Products":[{"ProductId":"{{Pass}}","Type":"Game"}]}]}""" : url.Contains("/lookup") ? """{"Products":[]}"""
                 : "{\"Products\":[" + string.Join(',', new[] { (Mine, "The Anvil"), (Pass, "Cove"), (Coming, "Boat") }.Where(p => url.Contains(p.Item1)).Select(p => PartsTests.Product(p.Item1, p.Item2))) + "]}";
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
         }
@@ -77,9 +77,12 @@ public sealed class StoreTests : IDisposable
         Assert.DoesNotContain("Game Pass", anvil.Facts);
         Assert.Equal("https://store-images.s-microsoft.com/image/tall?w=480&q=85", cove.Cover[0]);
         Assert.Equal("Play", store.Actions(anvil)[0].Label);
-        store.Actions(cove)[0].Do();
-        Assert.Equal(["page " + Pass], pc.Did);
+        Assert.Equal("Install in the Xbox app", store.Actions(cove)[0].Label);
+        Assert.Equal([cove], store.Games.Where(store.Filters.Single(f => f.Id == "pass").Has));
         Assert.Null(store.Problem);
+        store.ShowPass = false;
+        Assert.Equal(["The Anvil", "Boat"], store.Games.Select(g => g.Title));
+        Assert.Equal("Cove", Assert.Single(await store.Find("anything", default)).Title);
     }
 
     [Fact]

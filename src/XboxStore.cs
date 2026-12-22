@@ -26,6 +26,10 @@ internal sealed class XboxStore : IGameStore, IDisposable
     private int _watching;
     private DateTime _listed;
 
+    private bool _showPass = true;
+    /// <summary>Whether the games of PC Game Pass are listed too.</summary>
+    public bool ShowPass { get => _showPass; set { if (_showPass == value) return; _showPass = value; _listed = default; Publish(always: true); } }
+
     public string Name => "Xbox";
     public IReadOnlyList<ShelfGame> Games { get; private set; } = [];
     public bool Looked { get; private set; }
@@ -37,11 +41,18 @@ internal sealed class XboxStore : IGameStore, IDisposable
     {
         (_host, _pc, _catalogue, _played) = (host, pc, catalogue, played);
         _timer.Tick += (_, _) => Refresh();
+        Filters =
+        [
+            new("", "All games", MenuIcons.Rows, _ => true),
+            new("here", "On this PC", MenuIcons.Check, g => g.Here || g.Coming),
+            new("pass", "Game Pass", MenuIcons.Film, g => _showPass && _pass.Contains(g.Id)),
+            new("played", "Played", MenuIcons.Clock, g => g.Minutes > 0),
+        ];
     }
 
     public (string Title, string Detail)? Problem =>
         !_hasApp ? ("The Xbox app is missing", "Games are installed and started with it. It is free in the Microsoft Store.")
-        : Looked && Games.Count == 0 ? _passFailed ? ("Can't reach Microsoft's list of games", "Check the internet connection. Games that are installed show up without it.") : ("No games yet", "Install one in the Xbox app, and it shows up here.")
+        : Looked && Games.Count == 0 ? _passFailed ? ("Can't reach Microsoft's list of games", "Check the internet connection. Games that are installed show up without it.") : ("No games yet", "Install one in the Xbox app or find one with Search, and it shows up here.")
         : null;
 
     public GameAction? Remedy => !_hasApp ? new("Open the Microsoft Store", MenuIcons.Leave, () => OpenStore()) : Problem is null ? null
@@ -75,13 +86,18 @@ internal sealed class XboxStore : IGameStore, IDisposable
             {
                 _again = false;
                 var (here, coming, has) = await Task.Run(() => (_pc.Games(), _pc.Fetches(), _pc.HasApp));
-                foreach (var g in here) if (_pc.Last(g.Family) is { } run) _played.Note(g.Family, run);
+                // Only once it has ended: before that, the length may still be that of the run before.
+                foreach (var g in here) if (_pc.Last(g.Family) is { } run && _played.IsNew(g.Family, run) && !await Task.Run(() => _pc.Runs(g))) _played.Note(g.Family, run);
                 (_here, _coming, _hasApp) = (here, coming, has);
                 Measure();
                 if (_products.Count == 0) Take(await _catalogue.Known(), pass: true);
+                // The very first time, wait a moment for names and pictures, so that the page does not build itself up twice.
+                var describe = Describe();
+                if (!Looked) await Task.WhenAny(describe, Task.Delay(2500, _stop.Token));
                 Publish();
-                await Describe();
-                if (DateTime.UtcNow - _listed > TimeSpan.FromHours(6))
+                await describe;
+                if (!_showPass) Looked = true;
+                else if (DateTime.UtcNow - _listed > TimeSpan.FromHours(6))
                 {
                     _listed = DateTime.UtcNow;
                     _ = ReadPass();
@@ -177,7 +193,7 @@ internal sealed class XboxStore : IGameStore, IDisposable
     internal List<ShelfGame> Build()
     {
         var games = new Dictionary<string, ShelfGame>(StringComparer.OrdinalIgnoreCase);
-        foreach (var id in _pass) if (_products.TryGetValue(id, out var p)) games[id] = Of(p);
+        if (_showPass) foreach (var id in _pass) if (_products.TryGetValue(id, out var p)) games[id] = Of(p);
         foreach (var g in _here)
         {
             var id = NumberOf(g) ?? g.Family;
@@ -192,7 +208,7 @@ internal sealed class XboxStore : IGameStore, IDisposable
                 if (c.Update || !_products.TryGetValue(c.Store, out var p)) continue;
                 game = Of(p);
             }
-            games[c.Store] = game with { State = StateOf(c, game.State), Share = c.All > 1 || c.Share > 0 ? c.Share : null, Detail = Say(c, _speed?.Id == c.Store ? _perSecond : 0) };
+            games[c.Store] = game with { State = StateOf(c, game.State), Share = c.Stage != Stage.Waiting && (c.All > 1 || c.Share > 0) ? c.Share : null, Detail = Say(c, _speed?.Id == c.Store ? _perSecond : 0) };
         }
         return [.. games.Values.OrderBy(g => g.SortTitle, StringComparer.CurrentCultureIgnoreCase)];
     }
@@ -204,13 +220,13 @@ internal sealed class XboxStore : IGameStore, IDisposable
         _ => GameState.Installing,
     };
 
-    internal static string Say(Fetching c, double perSecond) => c.Stage switch
+    /// <summary>What there is to add to the state, which the page says itself.</summary>
+    internal static string? Say(Fetching c, double perSecond) => c.Stage switch
     {
         Stage.Failed => "Stopped over an error. The Xbox app says why",
-        Stage.Paused => c.All > 1 ? $"Paused at {Bytes(c.Done)} of {Bytes(c.All)}" : "Paused",
-        Stage.Waiting => c.Update ? "An update is waiting" : "Waiting for its turn",
-        Stage.Installing => "Installing",
-        _ => c.All <= 1 ? "Downloading" : $"{Bytes(c.Done)} of {Bytes(c.All)}" + (perSecond >= 50_000 ? $", {Bytes((long)perSecond)}/s" : ""),
+        Stage.Paused => c.All > 1 ? $"{Bytes(c.Done)} of {Bytes(c.All)}" : null,
+        Stage.Waiting or Stage.Installing => null,
+        _ => c.All <= 1 ? null : $"{Bytes(c.Done)} of {Bytes(c.All)}" + (perSecond >= 50_000 ? $", {Bytes((long)perSecond)}/s" : ""),
     };
 
     internal static string Bytes(long n) => n >= 10L << 30 ? $"{n / (double)(1L << 30):0} GB" : n >= 1L << 30 ? $"{n / (double)(1L << 30):0.0} GB" : n >= 1 << 20 ? $"{n / (double)(1 << 20):0} MB" : $"{n / 1024.0:0} KB";
@@ -249,9 +265,31 @@ internal sealed class XboxStore : IGameStore, IDisposable
         });
     }
 
+    /// <summary>The page of the game in the Xbox app. VibeCast is back as soon as an install has begun there, or when the app was left.</summary>
     private void Page(ShelfGame game)
     {
-        if (!_pc.OpenPage(game.Id)) _host.Open(new MessageScreen("The Xbox app did not open", "Check that it is installed and up to date.", ("OK", _host.CloseScreen)));
+        var wants = game is { Here: false, Coming: false };
+        Shelf?.Visit("the Xbox app", game, () => { if (!_pc.OpenPage(game.Id)) throw new InvalidOperationException("The Xbox app did not open. Check that it is installed and up to date."); },
+            () => wants && _pc.Fetches().Any(f => f.Store == game.Id && f.Stage != Stage.Failed), Refresh);
+    }
+
+    public IReadOnlyList<ShelfFilter> Filters { get; }
+
+    /// <summary>What to look at in Game Pass, since nobody goes through 500 games.</summary>
+    public IEnumerable<(string Name, IEnumerable<ShelfGame> Games)> Rows(IReadOnlyList<ShelfGame> games)
+    {
+        var away = games.Where(g => !g.Here && !g.Coming && _pass.Contains(g.Id)).ToList();
+        DateTime Out(ShelfGame g) => _products.GetValueOrDefault(g.Id)?.Released ?? default;
+        yield return ("New games in Game Pass", away.Where(g => Out(g) <= DateTime.UtcNow && Out(g) > DateTime.UtcNow.AddMonths(-6)).OrderByDescending(Out));
+        yield return ("Liked the most in Game Pass", away.Where(g => g.Liked >= 88).OrderByDescending(g => g.Liked).ThenByDescending(Out));
+    }
+
+    /// <summary>Any PC game of the store.</summary>
+    public async Task<IReadOnlyList<ShelfGame>> Find(string words, CancellationToken ct)
+    {
+        var found = await _catalogue.Search(words, ct);
+        foreach (var p in found) _products.TryAdd(p.Id, p);
+        return [.. found.Select(p => Games.FirstOrDefault(g => g.Id == p.Id) ?? Of(p))];
     }
 
     public Task<GameAbout?> About(ShelfGame game, CancellationToken ct) => Task.FromResult(_products.TryGetValue(game.Id, out var p) ? new GameAbout(p.About, [.. p.Scenes.Select(s => Catalogue.Sized(s, 960))], []) : null);

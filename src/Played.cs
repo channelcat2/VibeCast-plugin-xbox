@@ -49,12 +49,13 @@ internal sealed class Played
         Save();
     }
 
+    public bool IsNew(string family, LastRun run) => run.Long >= TimeSpan.FromSeconds(20) && (_games.GetValueOrDefault(family)?.Counted is not { } c || run.When > c);
+
     /// <summary>What Gaming Services noted. One that began before the last counted run ended is the same run.</summary>
     public void Note(string family, LastRun run)
     {
-        if (run.Long < TimeSpan.FromSeconds(20)) return;
+        if (!IsNew(family, run)) return;
         var g = Of(family);
-        if (g.Counted is { } c && run.When <= c) return;
         g.Minutes += run.Long.TotalMinutes;
         var end = run.When + run.Long;
         (g.Last, g.Counted) = (g.Last > end ? g.Last : end, run.When);
