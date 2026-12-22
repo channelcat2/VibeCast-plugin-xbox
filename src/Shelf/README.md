@@ -2,7 +2,7 @@
 
 The pages and the launching that plugins for PC games have in common. The original is in `VibeCast-plugin-steam/src/Shelf`; other plugins carry a copy, made with `tools/shelf.ps1 <plugin folder>`. Change it there, and copy it again.
 
-It needs `VibeCast.Sdk` version 9, WPF and `AllowUnsafeBlocks`, and nothing else. A plugin gives it an `IGameStore` and opens `new ShelfScreen(new Shelf(host, store))`.
+It needs `VibeCast.Sdk` version 10, WPF and `AllowUnsafeBlocks`, and nothing else. A plugin gives it an `IGameStore` and opens `new ShelfScreen(new Shelf(host, store))`.
 
 - `ShelfGame` is a plain record. When something about a game changed, the store makes a new one, puts it in `Games` and calls `Changed` on any thread. The grid stays as it is and only the cards that are in view are painted again.
 - `IGameStore.Actions` gives the buttons of a game's page and the lines of its menu. The first one is what Play on the remote does.

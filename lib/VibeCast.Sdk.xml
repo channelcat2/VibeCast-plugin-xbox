@@ -631,7 +631,7 @@
         <member name="P:VibeCast.Screen.Behind">
             <summary>
             The page stands behind the window of another program, such as a game it has started. While that is in front, the buttons of remotes are left to
-            it, and only Home brings VibeCast back. So the page need not minimize the window, and nobody sees the desktop between the two. Since version 9.
+            it, and only Home brings VibeCast back. So the page need not minimize the window, and nobody sees the desktop between the two. Since version 10.
             </summary>
         </member>
         <member name="M:VibeCast.Screen.OnLeaving">
