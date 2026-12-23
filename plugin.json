@@ -2,7 +2,7 @@
   "id": "xbox",
   "name": "Xbox games",
   "description": "Starts the PC games of the Xbox app, shows everything in PC Game Pass with its pictures, follows installs, and keeps track of how long you played.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "api": 10,
   "assembly": "VibeCast.Xbox.dll",
   "requires": {},

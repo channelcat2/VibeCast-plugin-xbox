@@ -144,7 +144,7 @@ internal sealed class ShelfScreen : Screen
         if (filter == store.Filters[0])
         {
             Shelve("Downloading", games.Where(g => g.Coming).OrderBy(g => g.State == GameState.Installing ? 0 : 1));
-            Shelve("Carry on", games.Where(g => g.Here && g.Played is not null).OrderByDescending(g => g.Played));
+            Shelve("Continue", games.Where(g => g.Here && g.Played is not null).OrderByDescending(g => g.Played));
             if (games.Count > columns * 3)
             {
                 Shelve("Installed, not played yet", games.Where(g => g.Here && g.Played is null && g.Minutes == 0));
