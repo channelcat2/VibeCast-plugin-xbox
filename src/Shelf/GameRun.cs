@@ -520,7 +520,7 @@ internal sealed class GameRun : IDisposable
     {
         _told = window;
         var began = DateTime.Now;
-        _host.UnderGame(new GameUnder(Game.Title, window, Return, Close) { Detail = $"Since {began:t}", Picture = Picture?.Invoke() });
+        _host.UnderGame(new GameUnder(Game.Title, window, Return, Close) { Detail = $"Playing since {began:t}", Picture = Picture?.Invoke() });
     }
 
     private void Untell()
