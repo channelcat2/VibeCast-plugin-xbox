@@ -116,6 +116,8 @@ internal sealed class Shelf : IDisposable
 
     public double Wide => Math.Max(1000, Host.ViewSize.Width / Math.Max(0.1, Host.UiScale));
     public double High => Math.Max(700, Host.ViewSize.Height / Math.Max(0.1, Host.UiScale));
+    /// <summary>The page that stands behind the game, the last one that was shown.</summary>
+    public RunScreen? Standing { get; set; }
     public ShelfGame? Of(string id) => Store.Games.FirstOrDefault(g => g.Id == id);
 
     /// <summary>A game started from here has the screen, so nobody looks at the pages.</summary>
@@ -127,12 +129,17 @@ internal sealed class Shelf : IDisposable
         if (Run is { Phase: RunPhase.Starting, Place: null } coming && coming.Game.Id == game.Id) { Host.Open(new RunScreen(this, coming)); return; }
         if (Run is { Phase: RunPhase.Playing, Place: null } still)
         {
-            if (still.Game.Id == game.Id) { Host.Open(new RunScreen(this, still)); still.Return(); return; }
-            Host.Open(new MessageScreen($"{still.Game.Title} is still running", "Close it first, or go back to it.", ($"Back to {still.Game.Title}", () => { Host.CloseScreen(); Host.Open(new RunScreen(this, still)); still.Return(); }), ("OK", Host.CloseScreen)));
+            if (still.Game.Id == game.Id) { still.GoBack(); return; }
+            Host.Open(new MessageScreen($"{still.Game.Title} is still running", "Close it first, or go back to it.", ($"Back to {still.Game.Title}", () => { Host.CloseScreen(); still.GoBack(); }), ("OK", Host.CloseScreen)));
             return;
         }
         Run?.Dispose();
-        Run = new GameRun(Host, game, how);
+        GameRun? run = null;
+        Run = run = new GameRun(Host, game, how)
+        {
+            Behind = () => { if (Standing is not { IsVisible: true }) Host.Open(new RunScreen(this, run!)); },
+            Picture = () => Pictures.Load(game.Hero.Count > 0 ? game.Hero : game.Cover, 700),
+        };
         Host.Open(new RunScreen(this, Run));
         Run.Cover();
         try { how.Start(); }

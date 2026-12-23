@@ -4,6 +4,21 @@
         <name>VibeCast.Sdk</name>
     </assembly>
     <members>
+        <member name="T:VibeCast.Emoji">
+            <summary>
+            Emojis in colour. WPF only draws them in one, but the font of Windows holds each as a pile of plain shapes with a colour for every one, which
+            are read from it here.
+            </summary>
+        </member>
+        <member name="M:VibeCast.Emoji.Of(System.Int32)">
+            <summary>The picture in a square of 1 by 1, or null when the font has none in colour.</summary>
+        </member>
+        <member name="M:VibeCast.Emoji.Draw(System.String,System.Double)">
+            <summary>One emoji. Without a font that has it in colour it is drawn as text.</summary>
+        </member>
+        <member name="M:VibeCast.Emoji.Words(System.String,System.Double,System.Windows.Media.Brush,System.Double)">
+            <summary>Words as <see cref="M:VibeCast.Ui.Label(System.String,System.Double,System.Windows.Media.Brush,System.Boolean,System.Double)"/> writes them, with the emojis among them in colour.</summary>
+        </member>
         <member name="T:VibeCast.Faces">
             <summary>The icons people on a VibeCast server choose from, on a circle in a colour of their choice. All are drawn here, so nothing is ever loaded.</summary>
         </member>
@@ -12,6 +27,18 @@
         </member>
         <member name="M:VibeCast.Faces.Draw(System.String,System.Int32,System.Double,System.String)">
             <summary>One that is not known, such as from a newer VibeCast, is only the circle with the first letter of the name.</summary>
+        </member>
+        <member name="T:VibeCast.FilterMenu">
+            <summary>The lines of a menu that choose a filter, its preset and its settings, and keep presets of one's own.</summary>
+        </member>
+        <member name="M:VibeCast.FilterMenu.Build(System.Collections.Generic.IReadOnlyList{VibeCast.VideoFilter},System.Func{VibeCast.FilterChoice},System.Action{VibeCast.FilterChoice},System.String)">
+            <summary>Few lines, so that adjusting is close: the filter and its preset change with Left and Right, and OK opens the whole list of each.</summary>
+            <param name="get">What is chosen now.</param>
+            <param name="set">Takes the new choice. Called for each step, so that the picture follows.</param>
+            <param name="off">What having no filter is called.</param>
+        </member>
+        <member name="M:VibeCast.FilterMenu.Into(VibeCast.VideoFilter,VibeCast.OwnPreset,System.Func{VibeCast.FilterChoice},System.Action{VibeCast.FilterChoice})">
+            <summary>Puts the changes into the preset of their own that is chosen.</summary>
         </member>
         <member name="T:VibeCast.FilterSetting">
             <summary>One thing about a filter that can be turned, from Least to Most. With names it is a choice, and the value is the place in the list.</summary>
@@ -41,7 +68,7 @@
             <param name="device">An ID3D11Device of feature level 11.0 or higher. The filter adds its own reference if it keeps it.</param>
         </member>
         <member name="M:VibeCast.VideoFilter.Values(VibeCast.FilterChoice)">
-            <summary>The value of every setting: the filter's own, then the preset's, then what the person changed.</summary>
+            <summary>The value of every setting: the filter's own, then the preset's, then what the person changed or saved.</summary>
         </member>
         <member name="T:VibeCast.IFilterPass">
             <summary>Draws one filter on one device. Made, used and disposed on one thread, which may not be the interface's.</summary>
@@ -124,6 +151,49 @@
         <member name="P:VibeCast.FilterChoice.Filter">
             <summary>Null for no filter.</summary>
         </member>
+        <member name="P:VibeCast.FilterChoice.Values">
+            <summary>With a preset of their own, this is all of its values, so that the picture stays the same once that preset is removed.</summary>
+        </member>
+        <member name="P:VibeCast.FilterChoice.Own">
+            <summary>The preset of their own, see <see cref="T:VibeCast.OwnPresets"/>. Preset is the built-in one it was made from. Since version 14.</summary>
+        </member>
+        <member name="P:VibeCast.FilterChoice.Adjusted">
+            <summary>Something was changed since the preset of their own was chosen. Says nothing about built-in ones. Since version 14.</summary>
+        </member>
+        <member name="P:VibeCast.FilterChoice.Changed">
+            <summary>It is not as its preset any more.</summary>
+        </member>
+        <member name="M:VibeCast.FilterChoice.NameOf(VibeCast.VideoFilter)">
+            <summary>The name of its preset. Null when it has none, or one that is not there any more.</summary>
+        </member>
+        <member name="T:VibeCast.OwnPreset">
+            <summary>A preset somebody saved. From is the built-in one it was made from, and the values are all the filter had then.</summary>
+        </member>
+        <member name="M:VibeCast.OwnPreset.#ctor(System.String,System.String,System.String,System.String,System.Collections.Generic.Dictionary{System.String,System.Double})">
+            <summary>A preset somebody saved. From is the built-in one it was made from, and the values are all the filter had then.</summary>
+        </member>
+        <member name="T:VibeCast.OwnPresets">
+            <summary>
+            The presets people saved, for films and every plugin with moving pictures. VibeCast keeps them in its settings, and FilterMenu makes, changes
+            and removes them. Those that come with a filter are never touched. May be read on any thread.
+            </summary>
+        </member>
+        <member name="M:VibeCast.OwnPresets.Of(VibeCast.FilterChoice)">
+            <summary>The one that was chosen, or null when it is a built-in one or was removed.</summary>
+        </member>
+        <member name="M:VibeCast.OwnPresets.Wrong(VibeCast.VideoFilter,System.String,VibeCast.OwnPreset)">
+            <summary>What is wrong with a name, or null.</summary>
+            <param name="but">The one that gets the name, which may keep its own.</param>
+        </member>
+        <member name="M:VibeCast.OwnPresets.Suggest(VibeCast.VideoFilter,VibeCast.FilterChoice)">
+            <summary>A name nobody has yet, such as "Arcade 2".</summary>
+        </member>
+        <member name="M:VibeCast.OwnPresets.Add(VibeCast.VideoFilter,VibeCast.FilterChoice,System.String)">
+            <summary>Saves what is chosen as a new one.</summary>
+        </member>
+        <member name="M:VibeCast.OwnPresets.Change(VibeCast.OwnPreset)">
+            <summary>Puts it in the place of the one with its id.</summary>
+        </member>
         <member name="T:VibeCast.FilterSteps">
             <summary>Goes through filters and their presets one by one. Each filter keeps the preset and the changes it had when it comes up again.</summary>
             <param name="get">What is chosen now.</param>
@@ -142,16 +212,14 @@
         <member name="P:VibeCast.FilterSteps.At">
             <summary>The place in the list. The first is to have none.</summary>
         </member>
+        <member name="P:VibeCast.FilterSteps.PresetCount">
+            <summary>The presets of the filter, then those people saved.</summary>
+        </member>
+        <member name="F:VibeCast.FilterSteps.Plain">
+            <summary>What a filter without presets of its own is called as it comes, beside those people saved.</summary>
+        </member>
         <member name="M:VibeCast.FilterSteps.Undo">
             <summary>Back to what was chosen at the start.</summary>
-        </member>
-        <member name="T:VibeCast.FilterMenu">
-            <summary>The lines of a menu that choose a filter, its preset and its settings.</summary>
-        </member>
-        <member name="M:VibeCast.FilterMenu.Build(System.Collections.Generic.IReadOnlyList{VibeCast.VideoFilter},System.Func{VibeCast.FilterChoice},System.Action{VibeCast.FilterChoice},System.String)">
-            <param name="get">What is chosen now.</param>
-            <param name="set">Takes the new choice. Called for each step, so that the picture follows.</param>
-            <param name="off">What having no filter is called.</param>
         </member>
         <member name="T:VibeCast.InHand">
             <summary>What was used last: a keyboard, a remote, a controller or the mouse. Everything that names a button asks here. Since version 6.</summary>
@@ -226,6 +294,24 @@
         <member name="P:VibeCast.MenuItem.Radio">
             <summary>One of several choices. Choosing it takes the mark off its neighbours.</summary>
         </member>
+        <member name="P:VibeCast.MenuItem.Pictured">
+            <summary>It changes the moving picture under the menu, so a list with it leaves that picture bright and covers little of it.</summary>
+        </member>
+        <member name="P:VibeCast.MenuItem.Write">
+            <summary>Asks for a line of text in the place of the list. Nothing happens while it is null.</summary>
+        </member>
+        <member name="P:VibeCast.MenuItem.Backs">
+            <summary>With Then.Stay: how many lists it goes back once it is done.</summary>
+        </member>
+        <member name="T:VibeCast.MenuWriting">
+            <summary>What a line of a menu asks for. Start is offered: OK takes it, and the first letter replaces it. Done says what is wrong with the text, or null.</summary>
+        </member>
+        <member name="M:VibeCast.MenuWriting.#ctor(System.String,System.String,System.Func{System.String,System.String})">
+            <summary>What a line of a menu asks for. Start is offered: OK takes it, and the first letter replaces it. Done says what is wrong with the text, or null.</summary>
+        </member>
+        <member name="P:VibeCast.MenuWriting.Backs">
+            <summary>How many lists it goes back once it is done. The first is the keys themselves.</summary>
+        </member>
         <member name="T:VibeCast.MenuIcons">
             <summary>Line drawings on a 24 by 24 square.</summary>
         </member>
@@ -282,6 +368,12 @@
         </member>
         <member name="M:VibeCast.OverlayWindow.ShowAt(System.Windows.Point,System.Double,System.Double,System.Double)">
             <summary>Place and size in screen units. The scale matches the main window's.</summary>
+        </member>
+        <member name="P:VibeCast.OverlayWindow.Open">
+            <summary>It is up, and not on its way out.</summary>
+        </member>
+        <member name="M:VibeCast.OverlayWindow.Vanish(System.Int32)">
+            <summary>Fades out, and is hidden once nothing of it is left. Shown again meanwhile, it stays.</summary>
         </member>
         <member name="P:VibeCast.OverlayWindow.AppearAfter">
             <summary>How long it waits, in milliseconds, before it fades in the next time it is shown.</summary>
@@ -468,6 +560,21 @@
             controllers itself takes nothing from them then. May be asked from any thread. Since version 9.
             </summary>
         </member>
+        <member name="M:VibeCast.IPluginHost.PlacePeople(System.Collections.Generic.IReadOnlyDictionary{System.String,System.Windows.Point})">
+            <summary>
+            The page in front shows people of the party itself, with the middle of each face here on a page of 1920 by 1080. Their reactions and messages
+            come out of there then, and nobody is shown twice. Null when it no longer does. Since version 11.
+            </summary>
+        </member>
+        <member name="M:VibeCast.IPluginHost.UnderGame(VibeCast.GameUnder)">
+            <summary>
+            The game of another program that the plugin has started has the screen, or null when it has ended. The logo button of a controller opens
+            VibeCast's menu over it then, and neither the Game Bar nor Steam. Say it again when its window is another one. Since version 15.
+            </summary>
+        </member>
+        <member name="M:VibeCast.IPluginHost.Curtain(System.Action)">
+            <summary>Darkens the whole screen, swaps what is on it, and lets it be seen. For the change between VibeCast and another program. Since version 15.</summary>
+        </member>
         <member name="P:VibeCast.IPluginHost.InFront">
             <summary>VibeCast is in front, so that a device it reads itself is meant for it.</summary>
         </member>
@@ -537,6 +644,30 @@
         <member name="M:VibeCast.IServer.Open(System.String,System.Threading.CancellationToken)">
             <summary>A connection of its own, for what never stops.</summary>
         </member>
+        <member name="T:VibeCast.GameUnder">
+            <summary>A game of another program, which VibeCast's menu can lie over.</summary>
+            <param name="Window">Its window.</param>
+            <param name="Return">Gives it the screen and the keyboard, with VibeCast right behind it.</param>
+            <param name="Close">Asks it to end.</param>
+        </member>
+        <member name="M:VibeCast.GameUnder.#ctor(System.String,System.IntPtr,System.Action,System.Action)">
+            <summary>A game of another program, which VibeCast's menu can lie over.</summary>
+            <param name="Window">Its window.</param>
+            <param name="Return">Gives it the screen and the keyboard, with VibeCast right behind it.</param>
+            <param name="Close">Asks it to end.</param>
+        </member>
+        <member name="P:VibeCast.GameUnder.Window">
+            <summary>Its window.</summary>
+        </member>
+        <member name="P:VibeCast.GameUnder.Return">
+            <summary>Gives it the screen and the keyboard, with VibeCast right behind it.</summary>
+        </member>
+        <member name="P:VibeCast.GameUnder.Close">
+            <summary>Asks it to end.</summary>
+        </member>
+        <member name="P:VibeCast.GameUnder.Detail">
+            <summary>For the top of the menu.</summary>
+        </member>
         <member name="T:VibeCast.PluginApp">
             <summary>An app that a plugin adds. Open makes its first page, each time it is chosen.</summary>
         </member>
@@ -544,7 +675,19 @@
             <summary>An app that a plugin adds. Open makes its first page, each time it is chosen.</summary>
         </member>
         <member name="P:VibeCast.PluginApp.Join">
-            <summary>Makes the page for what somebody else in the party runs in this app, when the item of the party has its id. Since version 8.</summary>
+            <summary>
+            Makes the page for what somebody else in the party runs in this app, when the item of the party has its id. Since version 8. An app that
+            shows the others what the host has gets items of the queue here too, which the host chose to open. Since version 12.
+            </summary>
+        </member>
+        <member name="P:VibeCast.PluginApp.Takes">
+            <summary>The page of this app that is in front goes on to that item by itself, so that no other one has to be opened. False when it can't. Since version 12.</summary>
+        </member>
+        <member name="P:VibeCast.PluginApp.With">
+            <summary>What somebody else runs is on in this app right now, for one where the same page shows other things too. Since version 12.</summary>
+        </member>
+        <member name="P:VibeCast.PluginApp.Party">
+            <summary>What the host of a party chooses about this app, beside the other things about the party. Asked for each time. Since version 13.</summary>
         </member>
         <member name="T:VibeCast.IDownloadSource">
             <summary>Finds films and series and downloads them into Plex. VibeCast shows its rows on the home page, and its choices on the page of each title.</summary>
@@ -698,11 +841,20 @@
         <member name="P:VibeCast.Chip.Current">
             <summary>Marks the page that is open, or the choice in use, when the focus is elsewhere.</summary>
         </member>
+        <member name="P:VibeCast.Chip.InRow">
+            <summary>It stands in a row, whose highlight glides beneath the chips. So this one only makes way for it.</summary>
+        </member>
+        <member name="M:VibeCast.Chip.Ease(System.Windows.Media.Animation.Animatable,System.Windows.DependencyProperty,System.Object,System.Func{System.Windows.Media.Animation.AnimationTimeline})">
+            <summary>Goes there gently while it can be seen, and at once otherwise.</summary>
+        </member>
         <member name="T:VibeCast.ChipRow">
-            <summary>A line of chips with one focus.</summary>
+            <summary>A line of chips with one focus. The highlight glides from chip to chip.</summary>
         </member>
         <member name="P:VibeCast.ChipRow.HoverFocus">
             <summary>The focus follows the pointer, as in an ordinary menu.</summary>
+        </member>
+        <member name="M:VibeCast.ChipRow.PlacePill">
+            <summary>Under the chip in focus, once that has its place.</summary>
         </member>
     </members>
 </doc>

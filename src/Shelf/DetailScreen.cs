@@ -224,7 +224,7 @@ internal sealed class RunScreen : Screen
                 break;
             case RunPhase.Playing when _run.Shown:
                 (_title.Text, _detail.Text) = ($"{title} is running", "It goes on while you are here.");
-                can.Add(("Back to the game", _run.Return));
+                can.Add(("Back to the game", _run.GoBack));
                 can.Add(("Leave it running", _shelf.Host.CloseScreen));
                 can.Add(("Close the game", AskClose));
                 break;
@@ -254,14 +254,15 @@ internal sealed class RunScreen : Screen
     }
 
     private void AskClose() => _shelf.Host.Open(new MessageScreen($"Close {_run.Game.Title}?", "What you did since it was last saved is lost, as when you close its window.",
-        ("Keep playing", () => { _shelf.Host.CloseScreen(); _run.Return(); }), ("Close it", () => { _shelf.Host.CloseScreen(); _run.Close(); })));
+        ("Keep playing", () => { _shelf.Host.CloseScreen(); _run.GoBack(); }), ("Close it", () => { _shelf.Host.CloseScreen(); _run.Close(); })));
 
     /// <summary>The game may have ended while something else was in front.</summary>
-    public override void OnShown() => Paint();
+    public override void OnShown() { _shelf.Standing = this; Paint(); }
 
     public override void Close()
     {
         _closed = true;
+        if (_shelf.Standing == this) _shelf.Standing = null;
         _run.Changed -= Paint;
         _run.GiveUp();
     }
@@ -271,7 +272,7 @@ internal sealed class RunScreen : Screen
         // Somebody who pressed Play twice does not mean the button that has just come up under it.
         if (key == Nav.Select && _run.News.Waits && Environment.TickCount64 - _since < 1200) return true;
         if (_chips.Children.Count > 0 && _chips.OnNav(key)) return true;
-        if (key is Nav.Play or Nav.PlayPause && _run.Phase == RunPhase.Playing) { _run.Return(); return true; }
+        if (key is Nav.Play or Nav.PlayPause && _run.Phase == RunPhase.Playing) { _run.GoBack(); return true; }
         return key is Nav.Up or Nav.Down or Nav.Left or Nav.Right or Nav.Select;
     }
 }

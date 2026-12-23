@@ -391,8 +391,9 @@ internal sealed class GameRun : IDisposable
     private readonly Stand _stand;
     private readonly long _begun = Environment.TickCount64;
     private bool _asking, _slow;
-    private nint _window;
+    private nint _window, _told;
     private long _savedBy, _waited;
+    private bool _swapping;
 
     public ShelfGame Game { get; }
     /// <summary>What is being visited, when it isn't a game. Then "alive" says that there is still something to do there.</summary>
@@ -409,6 +410,10 @@ internal sealed class GameRun : IDisposable
     /// <summary>It is over, but not everything is saved.</summary>
     public bool Saving => Phase == RunPhase.Ended && News.Saving && Environment.TickCount64 < _savedBy;
     public event Action? Changed;
+    /// <summary>Opens the page that stands behind the game, unless it is there already. Called before the game has the screen again.</summary>
+    public Action? Behind { get; init; }
+    /// <summary>For the top of VibeCast's menu over the game.</summary>
+    public Func<Task<System.Windows.Media.Imaging.BitmapSource?>?>? Picture { get; init; }
 
     public GameRun(IPluginHost host, ShelfGame game, Launch how, string? place = null)
     {
@@ -475,11 +480,13 @@ internal sealed class GameRun : IDisposable
         switch (step)
         {
             case Step.Cover: _stand.Cover(); break;
-            case Step.HandOver: _stand.Behind(window, whose != InFront.Game); break;
+            case Step.HandOver when !shown: HandOver(window, whose != InFront.Game); break;
+            case Step.HandOver: if (!_swapping) _stand.Behind(window, whose != InFront.Game); break;
             case Step.ShowClient: ShowClient(); break;
             case Step.ShowOther: _stand.Behind(front, false); break;
             default: _stand.Keep(); break;
         }
+        if (whose == InFront.Game && window != 0 && window != _told && Place is null && _steps.Phase == RunPhase.Playing) Tell(window);
         // While the game has the screen, twice a second is enough.
         _tick.Interval = TimeSpan.FromMilliseconds(Shown && whose == InFront.Game ? 1000 : 250);
         if (news.Waits) _waited = now;
@@ -494,16 +501,43 @@ internal sealed class GameRun : IDisposable
             _savedBy = now + 25_000;
             if (!Saving) _tick.Stop();
             _tick.Interval = TimeSpan.FromMilliseconds(500);
+            Untell();
             _stand.ComeBack();
             if (Phase == RunPhase.Ended) _how.Ended?.Invoke(TimeSpan.FromMilliseconds(Math.Max(0, _steps.LastAlive - _steps.PlayingSince)));
         }
         if (differs) Changed?.Invoke();
     }
 
+    /// <summary>The game appears out of the dark, instead of all at once.</summary>
+    private void HandOver(nint window, bool front)
+    {
+        _swapping = true;
+        _host.Curtain(() => { _swapping = false; if (_tick.IsEnabled && !Over) _stand.Behind(window, front); });
+    }
+
+    /// <summary>From now on the logo button of a controller opens VibeCast's menu over the game.</summary>
+    private void Tell(nint window)
+    {
+        _told = window;
+        var began = DateTime.Now;
+        _host.UnderGame(new GameUnder(Game.Title, window, Return, Close) { Detail = $"Since {began:t}", Picture = Picture?.Invoke() });
+    }
+
+    private void Untell()
+    {
+        if (_told == 0) return;
+        _told = 0;
+        _host.UnderGame(null);
+    }
+
+    /// <summary>The same as <see cref="Return"/>, from a page of VibeCast: it gets dark for a moment in between.</summary>
+    public void GoBack() { if (Place is null) _host.Curtain(Return); else Return(); }
+
     /// <summary>To the game, which has gone on running while VibeCast was in front.</summary>
     public void Return()
     {
         if (Over) return;
+        Behind?.Invoke();
         _steps.Return();
         _stand.Behind(_window, true);
     }
@@ -517,6 +551,7 @@ internal sealed class GameRun : IDisposable
     public void Dispose()
     {
         _tick.Stop();
+        Untell();
         _stand.Stop();
     }
 }
