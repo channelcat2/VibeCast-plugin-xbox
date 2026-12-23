@@ -64,8 +64,8 @@ internal sealed record ShelfFilter(string Id, string Name, string Icon, Func<She
     [
         new("", "All games", MenuIcons.Rows, _ => true),
         new("here", "Installed", MenuIcons.Check, g => g.Here || g.Coming),
-        new("pad", "With a controller", MenuIcons.Pad, g => g.Pad is PadUse.Full or PadUse.Partly),
-        new("new", "Not played yet", MenuIcons.Play, g => g.Minutes == 0 && g.Played is null),
+        new("pad", "Controller support", MenuIcons.Pad, g => g.Pad is PadUse.Full or PadUse.Partly),
+        new("new", "Not played", MenuIcons.Play, g => g.Minutes == 0 && g.Played is null),
         new("away", "Not installed", MenuIcons.Update, g => !g.Here),
     ];
 }
@@ -130,7 +130,7 @@ internal sealed class Shelf : IDisposable
         if (Run is { Phase: RunPhase.Playing, Place: null } still)
         {
             if (still.Game.Id == game.Id) { still.GoBack(); return; }
-            Host.Open(new MessageScreen($"{still.Game.Title} is still running", "Close it first, or go back to it.", ($"Back to {still.Game.Title}", () => { Host.CloseScreen(); still.GoBack(); }), ("OK", Host.CloseScreen)));
+            Host.Open(new MessageScreen($"{still.Game.Title} is still running", "Close it first, or return to it.", ($"Return to {still.Game.Title}", () => { Host.CloseScreen(); still.GoBack(); }), ("OK", Host.CloseScreen)));
             return;
         }
         Run?.Dispose();

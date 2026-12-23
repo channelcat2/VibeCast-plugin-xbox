@@ -69,7 +69,7 @@ internal sealed class ShelfScreen : Screen
         name.VerticalAlignment = VerticalAlignment.Center;
         _filter = _chips.Add("", ChooseFilter, 21);
         _chips.Add("Search", () => _shelf.Host.Open(new SearchScreen(_shelf)), 21);
-        _chips.Add("Go to a letter", Letters, 21);
+        _chips.Add("Jump to letter", Letters, 21);
         _chips.Add("Settings", () => _shelf.Host.ShowSettings(_shelf.Host.Manifest.Name), 21);
         _content.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Height = 60, Margin = new Thickness(Edge, 38, Edge, 0), VerticalAlignment = VerticalAlignment.Top, Children = { name, _chips, _notice } });
         _notice.VerticalAlignment = VerticalAlignment.Center;
@@ -125,9 +125,9 @@ internal sealed class ShelfScreen : Screen
             Empty();
             _back.Show(Task.FromResult<BitmapSource?>(null));
             _all = [];
-            if (!store.Looked) Say("Looking for your games…", null, null);
+            if (!store.Looked) Say("Loading your games…", null, null);
             else if (store.Problem is { } p) Say(p.Title, p.Detail, store.Remedy);
-            else if (store.Games.Count > 0) Say("Nothing here", $"None of your {store.Games.Count} games fits “{filter.Name}”.", new("Show all games", MenuIcons.Rows, () => Turn(store.Filters[0].Id)));
+            else if (store.Games.Count > 0) Say("No results", $"None of your {store.Games.Count} games match “{filter.Name}”.", new("Show all games", MenuIcons.Rows, () => Turn(store.Filters[0].Id)));
             else Say("No games yet", $"There are no games in {store.Name} for this account.", store.Remedy);
             return;
         }
@@ -147,8 +147,8 @@ internal sealed class ShelfScreen : Screen
             Shelve("Continue", games.Where(g => g.Here && g.Played is not null).OrderByDescending(g => g.Played));
             if (games.Count > columns * 3)
             {
-                Shelve("Installed, not played yet", games.Where(g => g.Here && g.Played is null && g.Minutes == 0));
-                Shelve("Played the most", games.Where(g => g.Minutes >= 120).OrderByDescending(g => g.Minutes));
+                Shelve("Installed, not played", games.Where(g => g.Here && g.Played is null && g.Minutes == 0));
+                Shelve("Most played", games.Where(g => g.Minutes >= 120).OrderByDescending(g => g.Minutes));
                 foreach (var (name, of) in store.Rows(games)) Shelve(name, of);
             }
         }
@@ -321,11 +321,11 @@ internal sealed class ShelfScreen : Screen
 
     private void Letters()
     {
-        if (_games.Count > 0) _shelf.Host.ShowMenu(() => _games.GroupBy(g => g.Letter).Select(l => new MenuItem(l.Key.ToString(), () => ToLetter(l.Key), Current: Current?.Letter == l.Key) { Value = () => l.Count().ToString() }), "Go to a letter");
+        if (_games.Count > 0) _shelf.Host.ShowMenu(() => _games.GroupBy(g => g.Letter).Select(l => new MenuItem(l.Key.ToString(), () => ToLetter(l.Key), Current: Current?.Letter == l.Key) { Value = () => l.Count().ToString() }), "Jump to letter");
     }
 
     private void ChooseFilter() => _shelf.Host.ShowMenu(() => _shelf.Store.Filters.Select((f, i) => (Filter: f, Count: _shelf.Store.Games.Count(f.Has), First: i == 0)).Where(f => f.Count > 0 || f.First)
-        .Select(f => new MenuItem(f.Filter.Name, () => Turn(f.Filter.Id), Current: _filter.Label == f.Filter.Name) { Icon = f.Filter.Icon, Value = () => f.Count.ToString() }), "Which games");
+        .Select(f => new MenuItem(f.Filter.Name, () => Turn(f.Filter.Id), Current: _filter.Label == f.Filter.Name) { Icon = f.Filter.Icon, Value = () => f.Count.ToString() }), "Filter");
 
     private void Turn(string filter)
     {

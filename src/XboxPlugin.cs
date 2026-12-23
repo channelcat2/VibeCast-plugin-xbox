@@ -41,12 +41,12 @@ public sealed class XboxPlugin : IPlugin
         store.Shelf = _shelf = new Shelf.Shelf(host, store) { Filter = settings.Filter, FilterChosen = f => { settings.Filter = f; settings.Save(host.Data, host.Log); } };
         host.AddSettings(() =>
         [
-            new("Games", MenuIcons.Rows, "Show PC Game Pass", () => "All games that are in PC Game Pass, to look through and to install. Turn it off without a membership. Games on this PC are always shown, and the search finds every PC game in the Microsoft Store.")
+            new("Games", MenuIcons.Rows, "Show PC Game Pass", () => "Shows all PC Game Pass games so you can browse and install them. Turn this off if you don't have a membership. Games on this PC are always shown, and search covers all PC games in the Microsoft Store.")
                 { On = () => settings.GamePass, Do = () => { store.ShowPass = settings.GamePass = !settings.GamePass; settings.Save(host.Data, host.Log); } },
-            new("Games", MenuIcons.Update, "Update games before they start", () => "Looks for a newer version when you open the page of a game or start it, and loads it first. You can always start without it. Turn it off to leave updates to the Xbox app.")
+            new("Games", MenuIcons.Update, "Update games before they start", () => "Checks for updates when you open or start a game, and installs them first. You can always start without updating. Turn this off to let the Xbox app manage updates.")
                 { On = () => settings.UpdateFirst, Do = () => { store.UpdateFirst = settings.UpdateFirst = !settings.UpdateFirst; settings.Save(host.Data, host.Log); } },
-            new("Games", MenuIcons.Clock, "Playtime", () => "VibeCast counts the games it starts, and adds the last run of games that were started elsewhere on this PC. The time of your Xbox account is not known to it.") { Value = () => "On this PC", Do = () => { } },
-            new("Games", MenuIcons.Leave, "Open the Xbox app", () => "For your account, your membership and where games are installed.") { Do = () => pc.OpenApp() },
+            new("Games", MenuIcons.Clock, "Playtime", () => "VibeCast tracks the time of games it starts, plus the last session of games started elsewhere on this PC. Playtime from your Xbox account isn't included.") { Value = () => "On this PC", Do = () => { } },
+            new("Games", MenuIcons.Leave, "Open the Xbox app", () => "Manage your account, membership and install location.") { Do = () => pc.OpenApp() },
         ]);
         host.AddApp(new PluginApp("xbox", new Look("Xbox games", "PC games and Game Pass", Look.Rgb(0x0B3D0B), Look.Rgb(0x2E9E2E), Look.Rgb(0x9BE09B),
             [("M12 2A10 10 0 0 0 5.6 4.3C7.6 4 10 5.4 12 7 14 5.4 16.4 4 18.4 4.3A10 10 0 0 0 12 2M4.3 5.6A10 10 0 0 0 4.9 19C5.4 15.6 7.6 12 10 9.2 7.8 7 5.7 5.6 4.3 5.6M19.7 5.6C18.3 5.6 16.2 7 14 9.2 16.4 12 18.6 15.6 19.1 19A10 10 0 0 0 19.7 5.6M12 11.2C9.4 13.6 6.8 17.4 6.6 20.4A10 10 0 0 0 17.4 20.4C17.2 17.4 14.6 13.6 12 11.2", 1)]),

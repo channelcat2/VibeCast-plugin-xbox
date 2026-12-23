@@ -138,7 +138,7 @@ internal sealed class SearchScreen : Screen
     {
         _words.Text = _text.Length == 0 ? "…" : _text.EndsWith(' ') ? _text.TrimEnd() + " _" : _text;
         _words.Foreground = _text.Length == 0 ? Ui.Dim : Ui.Text;
-        _count.Text = _text.Length == 0 ? "" : _busy ? "Looking further…" : _found.Count switch { 0 => "Nothing found", 1 => "1 game", var n => $"{n} games" };
+        _count.Text = _text.Length == 0 ? "" : _busy ? "Searching…" : _found.Count switch { 0 => "Nothing found", 1 => "1 game", var n => $"{n} games" };
         for (var i = 0; i < _keys.Length; i++)
         {
             var on = !_onResults && i == _key;

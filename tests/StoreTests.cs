@@ -84,7 +84,7 @@ public sealed class StoreTests : IDisposable
         Assert.Equal("https://store-images.s-microsoft.com/image/tall?w=480&q=85", cove.Cover[0]);
         Assert.Equal("Play", store.Actions(anvil)[0].Label);
         Assert.Equal(["Install", "Show in the Xbox app"], store.Actions(cove).Select(a => a.Label));
-        Assert.Equal(["Pause", "Stop the download", "Show in the Xbox app"], store.Actions(boat).Select(a => a.Label));
+        Assert.Equal(["Pause", "Cancel download", "Show in the Xbox app"], store.Actions(boat).Select(a => a.Label));
         store.Actions(boat)[0].Do();
         for (var i = 0; i < 100 && pc.Did.Count == 0; i++) await Task.Delay(20);
         Assert.Equal(["Pause " + Coming], pc.Did);
@@ -151,10 +151,10 @@ public sealed class StoreTests : IDisposable
     public async Task What_is_missing_is_said()
     {
         using var store = await Seen(new FakePc { HasApp = false }, false, s => s.Looked);
-        Assert.Equal("The Xbox app is missing", store.Problem?.Title);
+        Assert.Equal("Xbox app not installed", store.Problem?.Title);
         Assert.NotNull(store.Remedy);
         using var off = await Seen(new FakePc(), false, s => s.Looked);
-        Assert.StartsWith("Can't reach", off.Problem?.Title);
+        Assert.StartsWith("Can't load", off.Problem?.Title);
     }
 
     [Theory]

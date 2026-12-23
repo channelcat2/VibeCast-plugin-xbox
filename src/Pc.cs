@@ -193,7 +193,7 @@ internal sealed partial class Pc(Action<string> log) : IPc
             var result = manager.ActivateApplication(game.Start, null, 0, out _);
             if (result >= 0) return null;
             log($"{game.Start} did not start: 0x{result:X8}");
-            return $"Windows could not start it (0x{result:X8}). Try it once in the Xbox app, which says what is missing.";
+            return $"Windows couldn't start the game (0x{result:X8}). Start it in the Xbox app for more information.";
         }
         finally { Marshal.ReleaseComObject(manager); }
     }

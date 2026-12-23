@@ -56,8 +56,8 @@ internal sealed class XboxStore : IGameStore, IDisposable
     }
 
     public (string Title, string Detail)? Problem =>
-        !_hasApp ? ("The Xbox app is missing", "Games are installed and started with it. It is free in the Microsoft Store.")
-        : Looked && Games.Count == 0 ? _passFailed ? ("Can't reach Microsoft's list of games", "Check the internet connection. Games that are installed show up without it.") : ("No games yet", "Install one in the Xbox app or find one with Search, and it shows up here.")
+        !_hasApp ? ("Xbox app not installed", "The Xbox app is required to install and start games. It's free in the Microsoft Store.")
+        : Looked && Games.Count == 0 ? _passFailed ? ("Can't load the game list", "Check the internet connection. Installed games are shown without it.") : ("No games yet", "Install a game in the Xbox app, or find one with Search.")
         : null;
 
     public GameAction? Remedy => !_hasApp ? new("Open the Microsoft Store", MenuIcons.Leave, () => OpenStore()) : Problem is null ? null
@@ -231,7 +231,7 @@ internal sealed class XboxStore : IGameStore, IDisposable
     /// <summary>What there is to add to the state, which the page says itself.</summary>
     internal static string? Say(Fetching c, double perSecond) => c.Stage switch
     {
-        Stage.Failed => "Stopped over an error. The Xbox app says why",
+        Stage.Failed => "Failed. See the Xbox app for details",
         Stage.Paused => c.All > 1 ? $"{Bytes(c.Done)} of {Bytes(c.All)}" : null,
         Stage.Waiting or Stage.Installing => null,
         _ => c.All <= 1 ? null : $"{Bytes(c.Done)} of {Bytes(c.All)}" + (perSecond >= 50_000 ? $", {Bytes((long)perSecond)}/s" : ""),
@@ -260,17 +260,17 @@ internal sealed class XboxStore : IGameStore, IDisposable
         var numbered = game.Id.Length == 12;
         if (_coming.FirstOrDefault(c => c.Store == game.Id) is { } coming)
         {
-            if (coming.Stage is Stage.Paused or Stage.Failed) can.Add(new("Go on with the download", MenuIcons.Update, () => Change(game, Turn.GoOn)));
+            if (coming.Stage is Stage.Paused or Stage.Failed) can.Add(new("Resume download", MenuIcons.Update, () => Change(game, Turn.GoOn)));
             else if (coming.Stage is Stage.Waiting or Stage.Downloading) can.Add(new("Pause", MenuIcons.Clock, () => Change(game, Turn.Pause)));
-            can.Add(new("Stop the download", MenuIcons.Trash, () => AskStop(game)));
+            can.Add(new("Cancel download", MenuIcons.Trash, () => AskStop(game)));
         }
         else if (HereOf(game.Id) is { } there)
         {
-            if (numbered) can.Add(new("Look for an update", MenuIcons.Update, () => Update(game)));
+            if (numbered) can.Add(new("Check for updates", MenuIcons.Update, () => Update(game)));
             can.Add(new("Uninstall", MenuIcons.Trash, () => AskRemove(game, there)));
         }
         else if (numbered && !game.Coming)
-            can.Add(new(_pass.Contains(game.Id) || _products.GetValueOrDefault(game.Id) is { Free: true } ? "Install" : "Install, if you own it", MenuIcons.Update, () => Install(game)));
+            can.Add(new(_pass.Contains(game.Id) || _products.GetValueOrDefault(game.Id) is { Free: true } ? "Install" : "Install (if owned)", MenuIcons.Update, () => Install(game)));
         if (numbered) can.Add(new("Show in the Xbox app", MenuIcons.Leave, () => Page(game)));
         return can;
     }
@@ -282,13 +282,13 @@ internal sealed class XboxStore : IGameStore, IDisposable
         if (await Task.Run(() => _pc.Change(game.Id, turn)) is { } why)
         {
             _host.Log($"{turn} did not work for {game.Title}: {why}");
-            Tell("Windows did not do that", "The Xbox app may still be able to.");
+            Tell("Something went wrong", "Try again in the Xbox app.");
         }
         Refresh();
     }
 
-    private void AskStop(ShelfGame game) => _host.Open(new MessageScreen($"Stop loading {game.Title}?", "What has been loaded so far is thrown away. To go on later, pause it instead.",
-        ("Go on loading", _host.CloseScreen), ("Stop it", () => { _host.CloseScreen(); Change(game, Turn.Stop); })));
+    private void AskStop(ShelfGame game) => _host.Open(new MessageScreen($"Cancel download of {game.Title}?", "The downloaded data will be deleted. To continue later, pause the download instead.",
+        ("Continue download", _host.CloseScreen), ("Cancel download", () => { _host.CloseScreen(); Change(game, Turn.Stop); })));
 
     private async void Update(ShelfGame game)
     {
@@ -298,18 +298,18 @@ internal sealed class XboxStore : IGameStore, IDisposable
         if (_stop.IsCancellationRequested) return;
         Refresh();
         if (found == true) return; // The page shows it now.
-        Tell(found == false ? $"{game.Title} is up to date" : "Windows did not say", found == false ? "There is no newer version of it." : "The Xbox app may know more.");
+        Tell(found == false ? $"{game.Title} is up to date" : "Couldn't check for updates", found == false ? "You have the latest version." : "Check in the Xbox app.");
     }
 
-    private void AskRemove(ShelfGame game, Installed here) => _host.Open(new MessageScreen($"Uninstall {game.Title}?", "You can install it again at any time. Saved games of a few games are only on this PC, and can be lost.",
-        ("Keep it", _host.CloseScreen), ("Uninstall", () => { _host.CloseScreen(); Remove(game, here); })));
+    private void AskRemove(ShelfGame game, Installed here) => _host.Open(new MessageScreen($"Uninstall {game.Title}?", "You can install it again at any time. Some games only store saves on this PC, and these may be lost.",
+        ("Cancel", _host.CloseScreen), ("Uninstall", () => { _host.CloseScreen(); Remove(game, here); })));
 
     private async void Remove(ShelfGame game, Installed here)
     {
         if (await Task.Run(() => _pc.Remove(here)) is { } why)
         {
             _host.Log($"{game.Title} was not removed: {why}");
-            if (!_stop.IsCancellationRequested) Tell($"{game.Title} is still there", "Windows could not remove it. The Xbox app may still be able to.");
+            if (!_stop.IsCancellationRequested) Tell($"Couldn't uninstall {game.Title}", "Windows couldn't remove the game. Try again in the Xbox app.");
         }
         Refresh();
     }
@@ -361,7 +361,7 @@ internal sealed class XboxStore : IGameStore, IDisposable
     private void Page(ShelfGame game)
     {
         var wants = game is { Here: false, Coming: false };
-        Shelf?.Visit("the Xbox app", game, () => { if (!_pc.OpenPage(game.Id)) throw new InvalidOperationException("The Xbox app did not open. Check that it is installed and up to date."); },
+        Shelf?.Visit("the Xbox app", game, () => { if (!_pc.OpenPage(game.Id)) throw new InvalidOperationException("Couldn't open the Xbox app. Check that it's installed and up to date."); },
             () => wants && _pc.Fetches().Any(f => f.Store == game.Id && f.Stage != Stage.Failed), Refresh, Programs);
     }
 
@@ -373,7 +373,7 @@ internal sealed class XboxStore : IGameStore, IDisposable
         var away = games.Where(g => !g.Here && !g.Coming && _pass.Contains(g.Id)).ToList();
         DateTime Out(ShelfGame g) => _products.GetValueOrDefault(g.Id)?.Released ?? default;
         yield return ("New games in Game Pass", away.Where(g => Out(g) <= DateTime.UtcNow && Out(g) > DateTime.UtcNow.AddMonths(-6)).OrderByDescending(Out));
-        yield return ("Liked the most in Game Pass", away.Where(g => g.Liked >= 88).OrderByDescending(g => g.Liked).ThenByDescending(Out));
+        yield return ("Popular in Game Pass", away.Where(g => g.Liked >= 88).OrderByDescending(g => g.Liked).ThenByDescending(Out));
     }
 
     /// <summary>Any PC game of the store.</summary>

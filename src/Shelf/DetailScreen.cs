@@ -204,43 +204,43 @@ internal sealed class RunScreen : Screen
         switch (_run.Phase)
         {
             case RunPhase.Failed:
-                (_title.Text, _detail.Text) = (place is null ? $"{title} did not start" : $"{place} did not open", _run.Why ?? "");
+                (_title.Text, _detail.Text) = (place is null ? $"Couldn't start {title}" : $"Couldn't open {place}", _run.Why ?? "");
                 can.Add(("OK", _shelf.Host.CloseScreen));
                 if (news.Remedy is { } r) can.Add((r.Label, () => { _shelf.Host.CloseScreen(); r.Do(); }));
-                if (place is null && _run.Client.Length > 0) can.Add(($"Look in {_run.Client}", _run.ShowClient));
+                if (place is null && _run.Client.Length > 0) can.Add(($"Open {_run.Client}", _run.ShowClient));
                 break;
             case RunPhase.Ended when _run.Saving:
                 (_title.Text, _detail.Text) = (title, news.Words ?? "Your progress is being saved.");
-                can.Add(("Go on", _shelf.Host.CloseScreen));
+                can.Add(("Continue", _shelf.Host.CloseScreen));
                 break;
             case RunPhase.Ended:
                 // Later, for this may be in the middle of its start.
                 _shelf.Host.Later(() => { if (!_closed && IsVisible) _shelf.Host.CloseScreen(); });
                 return;
             case RunPhase.Playing when place is not null:
-                (_title.Text, _detail.Text) = ($"{place} is open", $"Go on there with {title}.");
-                can.Add(($"Back to {place}", _run.Return));
-                can.Add(("Close this", _shelf.Host.CloseScreen));
+                (_title.Text, _detail.Text) = ($"{place} is open", $"Continue there with {title}.");
+                can.Add(($"Return to {place}", _run.Return));
+                can.Add(("Close", _shelf.Host.CloseScreen));
                 break;
             case RunPhase.Playing when _run.Shown:
-                (_title.Text, _detail.Text) = ($"{title} is running", "It goes on while you are here.");
-                can.Add(("Back to the game", _run.GoBack));
-                can.Add(("Leave it running", _shelf.Host.CloseScreen));
-                can.Add(("Close the game", AskClose));
+                (_title.Text, _detail.Text) = ($"{title} is running", "The game keeps running in the background.");
+                can.Add(("Return to game", _run.GoBack));
+                can.Add(("Keep running", _shelf.Host.CloseScreen));
+                can.Add(("Close game", AskClose));
                 break;
             default:
-                if (place is not null) { (_title.Text, _detail.Text) = ($"Opening {place}", "One moment."); break; }
+                if (place is not null) { (_title.Text, _detail.Text) = ($"Opening {place}", "Please wait…"); break; }
                 if (news.Asks is { } asks)
                 {
-                    (_title.Text, _detail.Text) = ($"{_run.Client} has a question", asks);
-                    can.Add(($"Answer in {_run.Client}", _run.ShowClient));
+                    (_title.Text, _detail.Text) = ($"{_run.Client} needs your input", asks);
+                    can.Add(($"Open {_run.Client}", _run.ShowClient));
                     break;
                 }
-                (_title.Text, _detail.Text, share) = ($"Starting {title}", news.Words ?? "One moment.", news.Share);
+                (_title.Text, _detail.Text, share) = ($"Starting {title}", news.Words ?? "Please wait…", news.Share);
                 if (news.Instead is { } instead) can.Add((instead.Label, instead.Do));
-                if (news.Waits) { can.Add(("Play it later", _shelf.Host.CloseScreen)); break; }
-                if (news.Loading) can.Add(("Look around meanwhile", _shelf.Host.CloseScreen));
-                if (_run.Slow && _run.Client.Length > 0) can.Add(($"Look in {_run.Client}", _run.ShowClient));
+                if (news.Waits) { can.Add(("Play later", _shelf.Host.CloseScreen)); break; }
+                if (news.Loading) can.Add(("Browse while waiting", _shelf.Host.CloseScreen));
+                if (_run.Slow && _run.Client.Length > 0) can.Add(($"Open {_run.Client}", _run.ShowClient));
                 break;
         }
         _bar.Visibility = share is null ? Visibility.Collapsed : Visibility.Visible;
@@ -253,8 +253,8 @@ internal sealed class RunScreen : Screen
         _chips.Focus(0);
     }
 
-    private void AskClose() => _shelf.Host.Open(new MessageScreen($"Close {_run.Game.Title}?", "What you did since it was last saved is lost, as when you close its window.",
-        ("Keep playing", () => { _shelf.Host.CloseScreen(); _run.GoBack(); }), ("Close it", () => { _shelf.Host.CloseScreen(); _run.Close(); })));
+    private void AskClose() => _shelf.Host.Open(new MessageScreen($"Close {_run.Game.Title}?", "Unsaved progress will be lost.",
+        ("Cancel", () => { _shelf.Host.CloseScreen(); _run.GoBack(); }), ("Close game", () => { _shelf.Host.CloseScreen(); _run.Close(); })));
 
     /// <summary>The game may have ended while something else was in front.</summary>
     public override void OnShown() { _shelf.Standing = this; Paint(); }

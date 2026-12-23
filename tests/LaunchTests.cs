@@ -67,7 +67,7 @@ public sealed class LaunchTests
         var l = Launch();
         l.Start();
         await Says(true);
-        Assert.Equal("There is an update", l.Look().Words);
+        Assert.Equal("Update available", l.Look().Words);
         _pc.Item = At(Stage.Waiting);
         l.Look();
         l.Look();
@@ -76,7 +76,7 @@ public sealed class LaunchTests
         _now += 10_000;
         _pc.Item = At(Stage.Downloading, 0.5);
         var news = l.Look();
-        Assert.Equal((0.5, "Start without the update"), (news.Share!.Value, news.Instead?.Label));
+        Assert.Equal((0.5, "Start without updating"), (news.Share!.Value, news.Instead?.Label));
         Assert.Contains("less than a minute left", news.Words);
         _pc.Item = At(Stage.Installing, 1);
         Assert.Null(l.Look().Instead);

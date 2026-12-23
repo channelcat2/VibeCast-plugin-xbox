@@ -495,7 +495,7 @@ internal sealed class GameRun : IDisposable
         (News, _slow) = (news, slow);
         if (news.Failed is { } failed && !alive && Phase == RunPhase.Starting) { Fail(failed); return; }
         Phase = _steps.Phase;
-        if (Phase == RunPhase.Failed) Why = Place is null ? "It may be waiting for something in a window of its own." : "Its window did not open.";
+        if (Phase == RunPhase.Failed) Why = Place is null ? "It may be waiting for input in a separate window." : "Its window didn't open.";
         if (Over)
         {
             _savedBy = now + 25_000;

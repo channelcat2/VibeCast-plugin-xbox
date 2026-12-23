@@ -90,7 +90,7 @@ internal static class Pieces
         return g.State switch
         {
             GameState.Queued => "Waiting to download" + share, GameState.Installing => "Downloading" + share, GameState.Paused => "Paused" + share,
-            GameState.Update => g.Share is null ? "Update waiting" : "Loading its update" + share, GameState.Away => "Not installed", _ => null,
+            GameState.Update => g.Share is null ? "Update waiting" : "Updating" + share, GameState.Away => "Not installed", _ => null,
         };
     }
 
@@ -113,7 +113,7 @@ internal static class Pieces
             line.Children.Add(new Border
             {
                 BorderBrush = Ui.Dim, BorderThickness = new Thickness(1.5), CornerRadius = new CornerRadius(6), Padding = new Thickness(11, 3, 11, 5), Margin = new Thickness(0, 0, 10, 8),
-                Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { icon, OneLine(g.Pad == PadUse.Full ? "Controller" : "Some controller use", size, bold: true) } },
+                Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { icon, OneLine(g.Pad == PadUse.Full ? "Controller" : "Partial controller support", size, bold: true) } },
             });
         }
         foreach (var f in g.Facts) Add(f);
@@ -124,11 +124,11 @@ internal static class Pieces
     public static string History(ShelfGame g)
     {
         var said = new List<string>();
-        if (g.Minutes > 0) said.Add($"Played for {Hours(g.Minutes)}" + (g.Played is { } p ? $", last time {Ago(p)}" : ""));
+        if (g.Minutes > 0) said.Add($"Played for {Hours(g.Minutes)}" + (g.Played is { } p ? $", last played {Ago(p)}" : ""));
         else if (g.Played is { } only) said.Add($"Last played {Ago(only)}");
-        else said.Add("Not played yet");
+        else said.Add("Not played");
         if (g.Achievements.Total > 0) said.Add($"{g.Achievements.Done} of {g.Achievements.Total} achievements");
-        if (g.Size > 0) said.Add(g.Here ? $"{Bytes(g.Size)} on the disk" : $"needs about {Bytes(g.Size)}");
+        if (g.Size > 0) said.Add(g.Here ? $"{Bytes(g.Size)} on disk" : $"requires about {Bytes(g.Size)}");
         return string.Join("  ·  ", said);
     }
 

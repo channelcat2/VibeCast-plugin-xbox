@@ -63,7 +63,7 @@ internal sealed class XboxLaunch(IPc pc, Installed game, string store, Updates? 
     {
         _begun = _clock();
         _now = new("Start now", MenuIcons.Play, () => _without = true);
-        _skip = new("Start without the update", MenuIcons.Play, () => _without = true);
+        _skip = new("Start without updating", MenuIcons.Play, () => _without = true);
         if (updates is null) { if (Coming is { Stage: Stage.Downloading or Stage.Installing }) return; }
         else
         {
@@ -88,10 +88,10 @@ internal sealed class XboxLaunch(IPc pc, Installed game, string store, Updates? 
         if (_failed is not null && _seen && _tries < Tries)
         {
             if (_clock() - _tried >= AgainMs) Try();
-            if (_failed is not null && _tries < Tries) return new(false) { Words = "Its update is almost done", Loading = true };
+            if (_failed is not null && _tries < Tries) return new(false) { Words = "Finishing update", Loading = true };
         }
         if (_failed is not null) Resume();
-        return new(pc.Runs(_game)) { Words = "Here it comes", Failed = _failed };
+        return new(pc.Runs(_game)) { Words = "Starting", Failed = _failed };
     }
 
     /// <summary>What it waits for, or null once the game was started.</summary>
@@ -110,13 +110,13 @@ internal sealed class XboxLaunch(IPc pc, Installed game, string store, Updates? 
             if (_answer is null) return Go();
             if (!_answer.IsCompleted)
             {
-                if (now - _begun < AnswerMs) return new(false) { Words = "Looking for an update", Loading = true, Waits = true, Instead = now - _begun < AskedMs ? null : _now };
+                if (now - _begun < AnswerMs) return new(false) { Words = "Checking for updates", Loading = true, Waits = true, Instead = now - _begun < AskedMs ? null : _now };
                 log?.Invoke($"no answer about an update of {_game.Name}, so it starts as it is");
                 return Go();
             }
             if (_answer.Result != true) return Go();
             if (_found < 0) _found = now;
-            return now - _found >= ShowsUpMs ? Go() : new(false) { Words = "There is an update", Loading = true, Waits = true, Instead = _skip };
+            return now - _found >= ShowsUpMs ? Go() : new(false) { Words = "Update available", Loading = true, Waits = true, Instead = _skip };
         }
 
         _seen = true;
@@ -132,18 +132,18 @@ internal sealed class XboxLaunch(IPc pc, Installed game, string store, Updates? 
                 log?.Invoke($"the update of {_game.Name} is {(coming.Stage == Stage.Failed ? "refused" : "paused")}, so it starts as it is");
                 return Go();
             }
-            return new(false) { Words = "Its update had stopped and is being picked up again", Loading = true, Waits = true, Instead = _skip };
+            return new(false) { Words = "Resuming update", Loading = true, Waits = true, Instead = _skip };
         }
         _stuck = -1;
-        if (coming.Stage == Stage.Installing) return new(false) { Words = "Setting up its update", Share = coming.Share, Loading = true, Waits = true };
+        if (coming.Stage == Stage.Installing) return new(false) { Words = "Installing update", Share = coming.Share, Loading = true, Waits = true };
         if (coming.Stage == Stage.Waiting)
         {
             if (!_pushed) { _pushed = true; pc.Change(store, Turn.First); }
-            return new(false) { Words = "Its update is about to load", Loading = true, Waits = true, Instead = _skip };
+            return new(false) { Words = "Preparing update", Loading = true, Waits = true, Instead = _skip };
         }
         if (_from < 0 || coming.Done < _had) (_from, _had) = (now, coming.Done);
         var speed = now - _from >= 3000 ? (coming.Done - _had) * 1000.0 / (now - _from) : 0;
-        return new(false) { Words = "Loading its update" + (XboxStore.Say(coming, speed) is { } s ? $", {s}" : "") + Left(coming, speed), Share = coming.Share, Loading = true, Waits = true, Instead = _skip };
+        return new(false) { Words = "Downloading update" + (XboxStore.Say(coming, speed) is { } s ? $", {s}" : "") + Left(coming, speed), Share = coming.Share, Loading = true, Waits = true, Instead = _skip };
     }
 
     /// <summary>What helps to decide whether to wait.</summary>
