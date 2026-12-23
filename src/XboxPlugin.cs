@@ -6,6 +6,7 @@ namespace VibeCast.Xbox;
 internal sealed class XboxSettings
 {
     public bool GamePass { get; set; } = true;
+    public bool UpdateFirst { get; set; } = true;
     public string Filter { get; set; } = "";
 
     public static XboxSettings Load(string folder)
@@ -36,12 +37,14 @@ public sealed class XboxPlugin : IPlugin
         if (Environment.GetEnvironmentVariable("VIBECAST_XBOX_MOCK") is { Length: > 0 } mock) { var made = new MockPc(mock, host.Log); (pc, net) = (made, made.Net); }
 #endif
         var settings = XboxSettings.Load(host.Data);
-        var store = _store = new XboxStore(host, pc, new Catalogue(host.Data, host.Log, net), new Played(host.Data, host.Log)) { ShowPass = settings.GamePass };
+        var store = _store = new XboxStore(host, pc, new Catalogue(host.Data, host.Log, net), new Played(host.Data, host.Log)) { ShowPass = settings.GamePass, UpdateFirst = settings.UpdateFirst };
         store.Shelf = _shelf = new Shelf.Shelf(host, store) { Filter = settings.Filter, FilterChosen = f => { settings.Filter = f; settings.Save(host.Data, host.Log); } };
         host.AddSettings(() =>
         [
             new("Games", MenuIcons.Rows, "Show PC Game Pass", () => "All games that are in PC Game Pass, to look through and to install. Turn it off without a membership. Games on this PC are always shown, and the search finds every PC game in the Microsoft Store.")
                 { On = () => settings.GamePass, Do = () => { store.ShowPass = settings.GamePass = !settings.GamePass; settings.Save(host.Data, host.Log); } },
+            new("Games", MenuIcons.Update, "Update games before they start", () => "Looks for a newer version when you open the page of a game or start it, and loads it first. You can always start without it. Turn it off to leave updates to the Xbox app.")
+                { On = () => settings.UpdateFirst, Do = () => { store.UpdateFirst = settings.UpdateFirst = !settings.UpdateFirst; settings.Save(host.Data, host.Log); } },
             new("Games", MenuIcons.Clock, "Playtime", () => "VibeCast counts the games it starts, and adds the last run of games that were started elsewhere on this PC. The time of your Xbox account is not known to it.") { Value = () => "On this PC", Do = () => { } },
             new("Games", MenuIcons.Leave, "Open the Xbox app", () => "For your account, your membership and where games are installed.") { Do = () => pc.OpenApp() },
         ]);

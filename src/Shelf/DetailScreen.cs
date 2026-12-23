@@ -174,6 +174,7 @@ internal sealed class RunScreen : Screen
     private readonly ChipRow _chips = new() { Active = true, Margin = new Thickness(0, 40, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Height = 60 };
     private string _buttons = "";
     private bool _closed;
+    private readonly long _since = Environment.TickCount64;
 
     public RunScreen(Shelf shelf, GameRun run)
     {
@@ -236,6 +237,8 @@ internal sealed class RunScreen : Screen
                     break;
                 }
                 (_title.Text, _detail.Text, share) = ($"Starting {title}", news.Words ?? "One moment.", news.Share);
+                if (news.Instead is { } instead) can.Add((instead.Label, instead.Do));
+                if (news.Waits) { can.Add(("Play it later", _shelf.Host.CloseScreen)); break; }
                 if (news.Loading) can.Add(("Look around meanwhile", _shelf.Host.CloseScreen));
                 if (_run.Slow && _run.Client.Length > 0) can.Add(($"Look in {_run.Client}", _run.ShowClient));
                 break;
@@ -260,10 +263,13 @@ internal sealed class RunScreen : Screen
     {
         _closed = true;
         _run.Changed -= Paint;
+        _run.GiveUp();
     }
 
     public override bool OnNav(Nav key)
     {
+        // Somebody who pressed Play twice does not mean the button that has just come up under it.
+        if (key == Nav.Select && _run.News.Waits && Environment.TickCount64 - _since < 1200) return true;
         if (_chips.Children.Count > 0 && _chips.OnNav(key)) return true;
         if (key is Nav.Play or Nav.PlayPause && _run.Phase == RunPhase.Playing) { _run.Return(); return true; }
         return key is Nav.Up or Nav.Down or Nav.Left or Nav.Right or Nav.Select;

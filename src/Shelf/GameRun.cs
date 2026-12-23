@@ -40,6 +40,13 @@ internal sealed record RunNews(bool Alive)
     public GameAction? Remedy { get; init; }
     /// <summary>It is loading or setting something up. That may take long, and windows of others that come up belong to it.</summary>
     public bool Loading { get; init; }
+    /// <summary>
+    /// The game has not been asked for yet, because something comes first that may take long, such as an update. Whoever leaves the page then
+    /// does not want it to come up later, over whatever they do by that time. Goes with <see cref="Launch.GiveUp"/>.
+    /// </summary>
+    public bool Waits { get; init; }
+    /// <summary>What else can be done while it waits, such as start without the update. The same one each time, or the page is painted again.</summary>
+    public GameAction? Instead { get; init; }
     /// <summary>The game has ended, and what it saved is still being taken care of.</summary>
     public bool Saving { get; init; }
 }
@@ -370,6 +377,8 @@ internal sealed record Launch(Action Start, Func<RunNews> Look, Func<int, bool> 
     public bool Tells { get; init; }
     /// <summary>How long somebody played, after it ended.</summary>
     public Action<TimeSpan>? Ended { get; init; }
+    /// <summary>Somebody went away while it waits, so it must not start any more. False when it is too late for that.</summary>
+    public Func<bool>? GiveUp { get; init; }
 }
 
 /// <summary>One game while it runs, or a visit to the window of another program.</summary>
@@ -383,7 +392,7 @@ internal sealed class GameRun : IDisposable
     private readonly long _begun = Environment.TickCount64;
     private bool _asking, _slow;
     private nint _window;
-    private long _savedBy;
+    private long _savedBy, _waited;
 
     public ShelfGame Game { get; }
     /// <summary>What is being visited, when it isn't a game. Then "alive" says that there is still something to do there.</summary>
@@ -420,6 +429,16 @@ internal sealed class GameRun : IDisposable
         _tick.Stop();
         _stand.Stop();
         Changed?.Invoke();
+    }
+
+    /// <summary>Somebody went away while the game still waits for something, so it stays off. Otherwise nothing happens.</summary>
+    public void GiveUp()
+    {
+        if (Over || !News.Waits || _how.GiveUp?.Invoke() != true) return;
+        Phase = RunPhase.Ended;
+        News = new(false);
+        _tick.Stop();
+        _stand.Stop();
     }
 
     private async void Look()
@@ -463,7 +482,8 @@ internal sealed class GameRun : IDisposable
         }
         // While the game has the screen, twice a second is enough.
         _tick.Interval = TimeSpan.FromMilliseconds(Shown && whose == InFront.Game ? 1000 : 250);
-        var slow = now - _begun > 12_000;
+        if (news.Waits) _waited = now;
+        var slow = now - Math.Max(_begun, _waited) > 12_000;
         var differs = news != News || shown != Shown || slow != _slow || _steps.Phase != Phase;
         (News, _slow) = (news, slow);
         if (news.Failed is { } failed && !alive && Phase == RunPhase.Starting) { Fail(failed); return; }

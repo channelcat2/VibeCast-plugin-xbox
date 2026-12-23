@@ -11,7 +11,8 @@ namespace VibeCast.Xbox;
 /// <summary>A game that is on this PC. Start is what Windows starts it by. Store is its number there, when it says one.</summary>
 internal sealed record Installed(string Family, string Start, string Name, string? Store, string Folder, string? Icon, DateTime Since);
 
-internal enum Turn { Pause, GoOn, Stop }
+/// <summary>First puts it before everything else that waits.</summary>
+internal enum Turn { Pause, GoOn, Stop, First }
 internal enum Stage { Waiting, Downloading, Installing, Paused, Failed }
 
 /// <summary>Something Windows is fetching: how far it is, from 0 to 1, and how much that is.</summary>
@@ -135,6 +136,8 @@ internal sealed partial class Pc(Action<string> log) : IPc
 
     public async Task<bool?> Update(string store)
     {
+        // Without a network Windows would try for a long time.
+        if (!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()) return null;
         try { return await (_queue ??= new AppInstallManager()).SearchForUpdatesAsync(store, "") is not null; }
         catch (Exception e) when (e is COMException or UnauthorizedAccessException or ArgumentException or InvalidOperationException) { log($"no word about an update of {store}: 0x{e.HResult:X8} {e.Message}"); return null; }
     }
@@ -146,6 +149,7 @@ internal sealed partial class Pc(Action<string> log) : IPc
             _queue ??= new AppInstallManager();
             if (turn == Turn.Pause) _queue.Pause(store);
             else if (turn == Turn.GoOn) _queue.Restart(store);
+            else if (turn == Turn.First) _queue.MoveToFrontOfDownloadQueue(store, "");
             else _queue.Cancel(store);
             return null;
         }

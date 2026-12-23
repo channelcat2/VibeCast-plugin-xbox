@@ -27,6 +27,10 @@ internal sealed class XboxStore : IGameStore, IDisposable
     private readonly HashSet<string> _asked = []; // Installs that Windows has not answered yet.
     private DateTime _listed;
 
+    private readonly Updates _updates;
+
+    /// <summary>Whether a game gets its update before it starts.</summary>
+    public bool UpdateFirst { get; set; } = true;
     private bool _showPass = true;
     /// <summary>Whether the games of PC Game Pass are listed too.</summary>
     public bool ShowPass { get => _showPass; set { if (_showPass == value) return; _showPass = value; _listed = default; Publish(always: true); } }
@@ -40,7 +44,7 @@ internal sealed class XboxStore : IGameStore, IDisposable
 
     public XboxStore(IPluginHost host, IPc pc, Catalogue catalogue, Played played)
     {
-        (_host, _pc, _catalogue, _played) = (host, pc, catalogue, played);
+        (_host, _pc, _catalogue, _played, _updates) = (host, pc, catalogue, played, new(pc));
         _timer.Tick += (_, _) => { if (Shelf?.Away != true) Refresh(); }; // A game that has the screen is left in peace.
         Filters =
         [
@@ -341,11 +345,12 @@ internal sealed class XboxStore : IGameStore, IDisposable
 
     private void Play(ShelfGame game, Installed here)
     {
-        var launch = new XboxLaunch(_pc, here, game.Id);
-        Shelf?.Play(game, new(launch.Start, launch.Look, id => _pc.Mine(here, id))
+        var launch = new XboxLaunch(_pc, here, game.Id, UpdateFirst && game.Id.Length == 12 ? _updates : null, _host.Log);
+        Shelf?.Play(game, new(launch.Start, launch.Look, id => _pc.Mine(launch.Game, id))
         {
             Client = "the Xbox app", Programs = Programs,
-            Ended = time => { _played.Add(here.Family, DateTime.UtcNow - time, DateTime.UtcNow); Refresh(); },
+            GiveUp = launch.GiveUp,
+            Ended = time => { Task.Run(launch.Ended); _played.Add(here.Family, DateTime.UtcNow - time, DateTime.UtcNow); Refresh(); },
         });
     }
 
@@ -379,7 +384,18 @@ internal sealed class XboxStore : IGameStore, IDisposable
         return [.. found.Select(p => Games.FirstOrDefault(g => g.Id == p.Id) ?? Of(p))];
     }
 
-    public Task<GameAbout?> About(ShelfGame game, CancellationToken ct) => Task.FromResult(_products.TryGetValue(game.Id, out var p) ? new GameAbout(p.About, [.. p.Scenes.Select(s => Catalogue.Sized(s, 960))], []) : null);
+    /// <summary>Somebody looks at this game and may start it soon, so Windows is asked for an update already.</summary>
+    private async void LookAhead(ShelfGame game)
+    {
+        if (!UpdateFirst || game.Id.Length != 12 || HereOf(game.Id) is not { } here || _coming.Any(c => c.Store == game.Id)) return;
+        if (await _updates.Ask(here, game.Id) == true && !_stop.IsCancellationRequested) Refresh();
+    }
+
+    public Task<GameAbout?> About(ShelfGame game, CancellationToken ct)
+    {
+        LookAhead(game);
+        return Task.FromResult(_products.TryGetValue(game.Id, out var p) ? new GameAbout(p.About, [.. p.Scenes.Select(s => Catalogue.Sized(s, 960))], []) : null);
+    }
 
     public void Dispose()
     {
