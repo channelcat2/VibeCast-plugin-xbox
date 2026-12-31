@@ -280,7 +280,7 @@ internal sealed class RunScreen : Screen
     public override bool OnNav(Nav key)
     {
         // Somebody who pressed Play twice does not mean the button that has just come up under it.
-        if (key == Nav.Select && _run.Coming && Environment.TickCount64 - _since < 1200) return true;
+        if (key == Nav.Select && _run.Coming && Environment.TickCount64 - _since < 600) return true;
         if (_chips.Children.Count > 0 && _chips.OnNav(key)) return true;
         if (key is Nav.Play or Nav.PlayPause && _run.Phase == RunPhase.Playing) { _run.GoBack(); return true; }
         return key is Nav.Up or Nav.Down or Nav.Left or Nav.Right or Nav.Select;

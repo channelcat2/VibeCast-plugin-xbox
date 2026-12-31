@@ -91,6 +91,8 @@ internal sealed class RunSteps(long begun, bool visit = false, bool tells = fals
     public bool Between => Shown && Phase == RunPhase.Playing && _coming == 0;
     /// <summary>It has filled the screen for a while, or was asked to close. So when it goes, it is over.</summary>
     public bool Settled { get; set; }
+    /// <summary>Somebody left before the game was there, and it may bring up another window that takes the screen.</summary>
+    public bool Stays(long now) => Aside && Called && now - _stayed < StayMs;
     /// <summary>Somebody went back to VibeCast while the game goes on.</summary>
     public bool Called { get; private set; }
     /// <summary>Somebody left before it was there, so it does not get the screen by itself.</summary>
@@ -106,6 +108,11 @@ internal sealed class RunSteps(long begun, bool visit = false, bool tells = fals
         if (visit) return Visit(now, s);
         if (Phase == RunPhase.Ended) return Again(now, s);
         if (s.Window != 0) _empty = -1; else if (_empty < 0) _empty = now;
+        // Something else may be in front of it for a moment. Without a window nothing counts any more, or the gap after a launcher would.
+        if (s.Window != 0 && !s.Fills) _fills = -1;
+        else if (_fills < 0 && s.Window != 0 && s.Front == InFront.Game) _fills = now;
+        Settled |= _fills >= 0 && now - _fills >= SettledMs;
+        if (s.Window == 0) _fills = -1;
         if (Settled && Shown && s.Window == 0 && now - _empty >= (s.Exited || !s.Alive ? QuickMs : HiddenMs)) return End(now, _empty);
         if (s.Alive)
         {
@@ -123,11 +130,8 @@ internal sealed class RunSteps(long begun, bool visit = false, bool tells = fals
             if (now - _quiet >= WaitMs) { Phase = RunPhase.Failed; return Step.None; }
         }
 
-        if (s.Window != 0 && s.Fills && s.Front == InFront.Game) { if (_fills < 0) _fills = now; Settled |= now - _fills >= SettledMs; }
-        else if (s.Window != 0) _fills = -1;
-
         // It takes the front by itself, which somebody who went away did not ask for.
-        if (s.Front == InFront.Game && Aside && Called && now - _stayed < StayMs) return Push(now) ? Step.Stay : Step.None;
+        if (s.Front == InFront.Game && Stays(now)) return Push(now) ? Step.Stay : Step.None;
         if (s.Front == InFront.Game && !(Aside && !Called)) (_reached, Called, Aside) = (true, false, false);
         // The front was the game's and is ours now, with its window still there: somebody pressed Home. When the window is gone, Windows did that.
         else if (s.Front == InFront.Us && _reached && s.Window != 0 && _handed.Contains(s.Window)) Called = true;
@@ -669,7 +673,7 @@ internal sealed class GameRun : IDisposable
         }
         if (whose == InFront.Game && window != 0 && window != _told && !_swapping && Place is null && _steps.Phase == RunPhase.Playing && Shown) Tell(window);
         // While the game has the screen, once a second is enough: its end is told at once, see Follow and OnFront.
-        _tick.Interval = TimeSpan.FromMilliseconds(Called ? CalledMs : Shown && whose == InFront.Game ? PlayedMs : StartingMs);
+        _tick.Interval = TimeSpan.FromMilliseconds(_steps.Stays(now) ? StartingMs : Called ? CalledMs : Shown && whose == InFront.Game ? PlayedMs : StartingMs);
         if (news.Waits) _waited = now;
         var slow = now - Math.Max(_begun, _waited) > 12_000;
         var differs = news != News || shown != Shown || called != Called || between != _steps.Between || slow != _slow || _steps.Phase != Phase;
