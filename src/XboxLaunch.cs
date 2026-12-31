@@ -184,6 +184,9 @@ internal sealed class XboxLaunch(IPc pc, Installed game, string store, Updates? 
     /// <summary>Somebody left before it started. The update goes on. False when the game was already asked for.</summary>
     public bool GiveUp() => Interlocked.CompareExchange(ref _state, GivenUp, Waiting) == Waiting;
 
+    /// <summary>For the pages. Windows starts the game for the Xbox app, so Cancel never ends a program.</summary>
+    public Launch How(Action<TimeSpan>? ended = null) => new(Start, Look, id => pc.Mine(_game, id)) { Client = "the Xbox app", Programs = XboxStore.Programs, GiveUp = GiveUp, Ended = ended };
+
     /// <summary>The game is over, so an update that was put off can go on.</summary>
     public void Ended()
     {

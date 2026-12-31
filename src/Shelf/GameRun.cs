@@ -594,19 +594,29 @@ internal sealed class GameRun : IDisposable
     /// <summary>Ends the game's own programs that began after Play was pressed, and no others. One that is just starting is waited for.</summary>
     private void End()
     {
-        if (_ending) return;
+        if (_ending || !Stops) return; // Whatever a client starts is never touched, however the press and the start met.
         _ending = true;
         var stop = _end.Token;
         Task.Run(async () =>
         {
             for (var until = Environment.TickCount64 + StopMs; Environment.TickCount64 < until && !stop.IsCancellationRequested; await Task.Delay(150))
-                foreach (var p in Process.GetProcesses())
-                    using (p)
-                    {
-                        try { if (p.Id > 4 && p.Id != Environment.ProcessId && _how.Mine(p.Id) && p.StartTime >= _pressed && !stop.IsCancellationRequested) p.Kill(); }
-                        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { } // It has just ended, or can't be.
-                    }
+                EndOwn(_how, _pressed);
         });
+    }
+
+    /// <summary>One round of that. Says which it ended.</summary>
+    /// <param name="since">When Play was pressed. What ran before that stays.</param>
+    internal static List<int> EndOwn(Launch how, DateTime since)
+    {
+        var ended = new List<int>();
+        if (how.Client.Length > 0) return ended;
+        foreach (var p in Process.GetProcesses())
+            using (p)
+            {
+                try { if (p.Id > 4 && p.Id != Environment.ProcessId && how.Mine(p.Id) && p.StartTime >= since) { p.Kill(); ended.Add(p.Id); } }
+                catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { } // It has just ended, or can't be.
+            }
+        return ended;
     }
 
     private async void Look()

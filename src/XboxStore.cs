@@ -346,12 +346,7 @@ internal sealed class XboxStore : IGameStore, IDisposable
     private void Play(ShelfGame game, Installed here)
     {
         var launch = new XboxLaunch(_pc, here, game.Id, UpdateFirst && game.Id.Length == 12 ? _updates : null, _host.Log);
-        Shelf?.Play(game, new(launch.Start, launch.Look, id => _pc.Mine(launch.Game, id))
-        {
-            Client = "the Xbox app", Programs = Programs,
-            GiveUp = launch.GiveUp,
-            Ended = time => { Task.Run(launch.Ended); _played.Add(here.Family, DateTime.UtcNow - time, DateTime.UtcNow); Refresh(); },
-        });
+        Shelf?.Play(game, launch.How(time => { Task.Run(launch.Ended); _played.Add(here.Family, DateTime.UtcNow - time, DateTime.UtcNow); Refresh(); }));
     }
 
     /// <summary>The processes of the Xbox app and of what it opens.</summary>
