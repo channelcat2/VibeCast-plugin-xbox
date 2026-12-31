@@ -123,28 +123,37 @@ internal sealed class Shelf : IDisposable
     /// <summary>A game started from here has the screen, so nobody looks at the pages.</summary>
     public bool Away => Run is { Phase: RunPhase.Playing, Place: null, Shown: true } && !Host.Window.IsActive;
 
-    /// <summary>Starts a game and stays with it until it ends. Start may throw, with words for the screen.</summary>
+    /// <summary>Starts a game and stays with it until it ends. Start is called on another thread and may throw, with words for the screen.</summary>
     public void Play(ShelfGame game, Launch how)
     {
-        if (Run is { Phase: RunPhase.Starting, Place: null } coming && coming.Game.Id == game.Id) { Host.Open(new RunScreen(this, coming)); return; }
+        if (Run is { Over: false, Shown: false, Place: null } coming && coming.Game.Id == game.Id) { Host.Open(new RunScreen(this, coming)); return; }
         if (Run is { Phase: RunPhase.Playing, Place: null } still)
         {
             if (still.Game.Id == game.Id) { still.GoBack(); return; }
             Host.Open(new MessageScreen($"{still.Game.Title} is still running", "Close it first, or return to it.", ($"Return to {still.Game.Title}", () => { Host.CloseScreen(); still.GoBack(); }), ("OK", Host.CloseScreen)));
             return;
         }
-        Run?.Dispose();
+        Drop();
         GameRun? run = null;
         Run = run = new GameRun(Host, game, how)
         {
             Behind = () => { if (Standing is not { IsVisible: true }) Host.Open(new RunScreen(this, run!)); },
             Picture = () => Pictures.Load(game.Hero.Count > 0 ? game.Hero : game.Cover, 700),
         };
+        Run.Changed += OnRun;
         Host.Open(new RunScreen(this, Run));
         Run.Cover();
-        try { how.Start(); }
-        catch (Exception e) { Host.Log($"{game.Title} was not started: {e}"); Run.Fail(e.Message); return; }
-        Run.Begin();
+        Run.Start();
+    }
+
+    /// <summary>What is known about <see cref="Run"/> is different.</summary>
+    public event Action? RunChanged;
+    private void OnRun() => RunChanged?.Invoke();
+    private void Drop()
+    {
+        if (Run is null) return;
+        Run.Changed -= OnRun;
+        Run.Dispose();
     }
 
     /// <summary>Lets somebody do something in the window of another program, such as confirm an install, and comes back when it is done or the window was left.</summary>
@@ -155,7 +164,7 @@ internal sealed class Shelf : IDisposable
     public void Visit(string place, ShelfGame game, Action open, Func<bool> done, Action? after = null, string[]? programs = null)
     {
         if (Run is { Phase: RunPhase.Playing, Place: null }) { Host.Open(new MessageScreen($"{Run.Game.Title} is still running", "Close it first.", ("OK", Host.CloseScreen))); return; }
-        Run?.Dispose();
+        Drop();
         Run = new GameRun(Host, game, new Launch(open, () => new(!done()), _ => false) { Client = place, Programs = programs ?? [], Ended = after is null ? null : _ => after() }, place);
         Host.Open(new RunScreen(this, Run));
         try { open(); }
@@ -165,7 +174,7 @@ internal sealed class Shelf : IDisposable
 
     public void Dispose()
     {
-        Run?.Dispose();
+        Drop();
         Pictures.Dispose();
     }
 }

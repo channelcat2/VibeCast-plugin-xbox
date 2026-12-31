@@ -23,6 +23,8 @@ internal enum Step
     ShowClient,
     /// <summary>Right behind the window that is in front.</summary>
     ShowOther,
+    /// <summary>In front, although the game is there: somebody went away before it was, and may go to it when they like.</summary>
+    Stay,
 }
 
 /// <summary>What is known about a game on its way. Asked for four times a second at most, on another thread.</summary>
@@ -52,8 +54,10 @@ internal sealed record RunNews(bool Alive)
 }
 
 /// <summary>What is on the screen at one moment.</summary>
-/// <param name="Window">The largest window of the game, or 0.</param>
-internal readonly record struct Sight(bool Alive, nint Window, InFront Front, bool Asks = false, bool Loading = false);
+/// <param name="Window">The largest window of the game, or 0. A minimized one counts too.</param>
+/// <param name="Fills">That window fills its display, as games do and launchers don't.</param>
+/// <param name="Exited">No program of the game runs any more, whatever the client still says. Only looked for when a window was shown and is gone.</param>
+internal readonly record struct Sight(bool Alive, nint Window, InFront Front, bool Asks = false, bool Loading = false, bool Fills = false, bool Exited = false);
 
 /// <summary>Decides when a game gets the screen and when VibeCast has it again. Apart from Windows, so that it can be tried without a game.</summary>
 /// <param name="visit">Not a game but the window of another program. It ends when that window is left, or when nothing is alive any more.</param>
@@ -62,33 +66,47 @@ internal sealed class RunSteps(long begun, bool visit = false, bool tells = fals
 {
     /// <summary>Another window has to be there so long. One that flashes by is no reason.</summary>
     public const int AsideMs = 1000, WindowMs = 250, AsksMs = 1200, OtherMs = 1500, SilentMs = 6000;
-    /// <summary>Some games end and start again, as launchers do.</summary>
-    public const int GoneMs = 2500;
+    /// <summary>Some games end and start again, as launchers do. Until one has filled the screen for a while, it may be one of those.</summary>
+    public const int GoneMs = 2500, SettledMs = 5000;
+    /// <summary>One that has been played is over as soon as its programs are gone, or when it has had no window for a while and is only cleaning up.</summary>
+    public const int QuickMs = 150, HiddenMs = 1000;
+    /// <summary>After that a new window of it is still waited for: so long after its last sign of life, and at most so long in all.</summary>
+    public const int WatchMs = 8000, WatchMostMs = 60_000;
     /// <summary>So long nothing at all may happen. Not counted while something is loaded or asked.</summary>
     public const int WaitMs = 120_000;
     public const int OpenMs = 40_000, LeftMs = 1500;
-    private const int Pushes = 12;
+    private const int PushMs = 3000, PushEachMs = 250, StayMs = 10_000;
 
     private readonly long _begun = begun;
     private readonly HashSet<nint> _handed = [];
-    private long _other = -1, _gone = -1, _quiet = begun, _asks = -1, _client = -1, _window = -1;
+    private long _other = -1, _gone = -1, _quiet = begun, _asks = -1, _client = -1, _window = -1, _fills = -1, _empty = -1, _again = -1, _endedAt, _pushFrom = -1, _pushed, _stayed = -1;
     private nint _coming;
-    private int _pushed;
     private bool _covers, _reached;
     public RunPhase Phase { get; private set; } = RunPhase.Starting;
     public long PlayingSince { get; private set; }
     public long LastAlive { get; private set; }
     /// <summary>Its window was seen and has the screen, or had it.</summary>
     public bool Shown => _handed.Count > 0;
+    /// <summary>It was shown and has no window now. It is ending, or a launcher makes way for the game.</summary>
+    public bool Between => Shown && Phase == RunPhase.Playing && _coming == 0;
+    /// <summary>It has filled the screen for a while, or was asked to close. So when it goes, it is over.</summary>
+    public bool Settled { get; set; }
     /// <summary>Somebody went back to VibeCast while the game goes on.</summary>
     public bool Called { get; private set; }
+    /// <summary>Somebody left before it was there, so it does not get the screen by itself.</summary>
+    public bool Aside { get; set; }
+    /// <summary>It has ended, and may still come back, as when a launcher that filled the screen starts the game.</summary>
+    public bool Watches(long now) => !visit && Phase == RunPhase.Ended && now - _endedAt < WatchMostMs && now - Math.Max(LastAlive, _endedAt) < WatchMs;
 
     /// <summary>Back to the game.</summary>
-    public void Return() => (Called, _reached, _pushed) = (false, false, 0);
+    public void Return() => (Called, Aside, _reached, _pushFrom) = (false, false, false, -1);
 
     public Step Next(long now, Sight s)
     {
         if (visit) return Visit(now, s);
+        if (Phase == RunPhase.Ended) return Again(now, s);
+        if (s.Window != 0) _empty = -1; else if (_empty < 0) _empty = now;
+        if (Settled && Shown && s.Window == 0 && now - _empty >= (s.Exited || !s.Alive ? QuickMs : HiddenMs)) return End(now, _empty);
         if (s.Alive)
         {
             if (Phase == RunPhase.Starting) (Phase, PlayingSince) = (RunPhase.Playing, now);
@@ -97,7 +115,7 @@ internal sealed class RunSteps(long begun, bool visit = false, bool tells = fals
         else if (Phase == RunPhase.Playing)
         {
             if (_gone < 0) _gone = now;
-            if (now - _gone >= GoneMs) { Phase = RunPhase.Ended; return Step.None; }
+            if (now - _gone >= GoneMs) return End(now, _gone);
         }
         else if (Phase == RunPhase.Starting)
         {
@@ -105,7 +123,12 @@ internal sealed class RunSteps(long begun, bool visit = false, bool tells = fals
             if (now - _quiet >= WaitMs) { Phase = RunPhase.Failed; return Step.None; }
         }
 
-        if (s.Front == InFront.Game) (_reached, Called) = (true, false);
+        if (s.Window != 0 && s.Fills && s.Front == InFront.Game) { if (_fills < 0) _fills = now; Settled |= now - _fills >= SettledMs; }
+        else if (s.Window != 0) _fills = -1;
+
+        // It takes the front by itself, which somebody who went away did not ask for.
+        if (s.Front == InFront.Game && Aside && Called && now - _stayed < StayMs) return Push(now) ? Step.Stay : Step.None;
+        if (s.Front == InFront.Game && !(Aside && !Called)) (_reached, Called, Aside) = (true, false, false);
         // The front was the game's and is ours now, with its window still there: somebody pressed Home. When the window is gone, Windows did that.
         else if (s.Front == InFront.Us && _reached && s.Window != 0 && _handed.Contains(s.Window)) Called = true;
         else if (s.Window == 0) _reached = false;
@@ -117,12 +140,10 @@ internal sealed class RunSteps(long begun, bool visit = false, bool tells = fals
             if (_handed.Contains(s.Window))
             {
                 // Windows does not always give the front away at the first try.
-                return s.Front is InFront.Us or InFront.Client && !_reached && _pushed++ < Pushes ? Step.HandOver : Step.None;
+                return s.Front is InFront.Us or InFront.Client && !_reached && Push(now) ? Step.HandOver : Step.None;
             }
             if (now - _window < WindowMs) return Cover();
-            _handed.Add(s.Window);
-            (_covers, _pushed) = (false, 0);
-            return Step.HandOver;
+            return Hand(now, s.Window);
         }
         (_coming, _window) = (0, -1);
 
@@ -133,6 +154,42 @@ internal sealed class RunSteps(long begun, bool visit = false, bool tells = fals
         if (_other >= 0 && now - _other >= OtherMs && !s.Loading) return Uncover(Step.ShowOther);
         // Between two windows of a game nothing is covered: VibeCast lies behind it all, and the next one belongs in front of it.
         return Shown || s.Front == InFront.Other && !s.Loading || _asks >= 0 ? Step.None : Cover();
+    }
+
+    private Step End(long now, long since)
+    {
+        (Phase, _endedAt, _again) = (RunPhase.Ended, now, -1);
+        LastAlive = Math.Min(LastAlive, since);
+        return Step.None;
+    }
+
+    /// <summary>It was over, and has a window again.</summary>
+    private Step Again(long now, Sight s)
+    {
+        if (s.Alive && !s.Exited) LastAlive = now;
+        if (s.Window == 0) { _again = -1; return Step.None; }
+        if (_again < 0) _again = now;
+        if (now - _again < WindowMs) return Step.None;
+        (Phase, PlayingSince, LastAlive, _gone, _empty, _fills, _coming, Settled, Called, _reached) = (RunPhase.Playing, now, now, -1, -1, -1, s.Window, false, false, false);
+        return Hand(now, s.Window);
+    }
+
+    private Step Hand(long now, nint window)
+    {
+        _handed.Add(window);
+        (_covers, _pushFrom) = (false, -1);
+        Push(now);
+        if (!Aside) return Step.HandOver;
+        (Called, _stayed) = (true, now);
+        return Step.Stay;
+    }
+
+    private bool Push(long now)
+    {
+        if (_pushFrom < 0) _pushFrom = now;
+        else if (now - _pushed < PushEachMs || now - _pushFrom > (Aside ? StayMs : PushMs)) return false;
+        _pushed = now;
+        return true;
     }
 
     private bool _uncovered;
@@ -286,6 +343,21 @@ internal sealed class Stand(IPluginHost host)
         return best;
     }
 
+    /// <summary>It is still there, but minimized, as some games are when another window comes to the front.</summary>
+    public static bool Minimized(nint window) => window != 0 && IsWindow(window) && IsWindowVisible(window) && IsIconic(window);
+
+    /// <summary>It covers its display, but for the taskbar perhaps.</summary>
+    public static bool Fills(nint window)
+    {
+        var m = new Monitor { Size = Marshal.SizeOf<Monitor>() };
+        if (window == 0 || !GetWindowRect(window, out var r) || !GetMonitorInfoW(MonitorFromWindow(window, 2), ref m)) return false;
+        long w = Math.Min(r.R, m.All.R) - Math.Max(r.L, m.All.L), h = Math.Min(r.B, m.All.B) - Math.Max(r.T, m.All.T);
+        return w > 0 && h > 0 && w * h >= 0.9 * ((long)(m.All.R - m.All.L) * (m.All.B - m.All.T));
+    }
+
+    /// <summary>The process of a window, or 0.</summary>
+    public static int ProgramOf(nint window) => GetWindowThreadProcessId(window, out var id) == 0 ? 0 : id;
+
     /// <summary>The uppermost window of these programs.</summary>
     public static nint WindowOf(string[] programs)
     {
@@ -345,6 +417,9 @@ internal sealed class Stand(IPluginHost host)
     }
 
     private struct Rect { public int L, T, R, B; }
+    private struct Monitor { public int Size; public Rect All, Work; public int Flags; }
+    [DllImport("user32")] private static extern nint MonitorFromWindow(nint window, int otherwise);
+    [DllImport("user32")] private static extern bool GetMonitorInfoW(nint monitor, ref Monitor info);
     private delegate bool Every(nint window, nint with);
     [DllImport("user32")] private static extern nint GetForegroundWindow();
     [DllImport("user32")] private static extern int GetWindowThreadProcessId(nint window, out int process);
@@ -367,10 +442,13 @@ internal sealed class Stand(IPluginHost host)
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern bool GetUserObjectInformationW(nint of, int which, StringBuilder value, int size, out int needs);
 }
 
-/// <summary>How a store starts a game and follows it.</summary>
+/// <summary>How a store starts a game and follows it. Start and Look are called on other threads, one call at a time, so that a slow start never holds up the page.</summary>
 internal sealed record Launch(Action Start, Func<RunNews> Look, Func<int, bool> Mine)
 {
-    /// <summary>The program it comes from, such as "Steam", and the names of its processes.</summary>
+    /// <summary>
+    /// The program it comes from, such as "Steam", and the names of its processes. Without one, Start has started the game's own program. Then Cancel ends
+    /// that. What a client starts can't be taken back, so the game stays in the background when somebody leaves.
+    /// </summary>
     public string Client { get; init; } = "";
     public string[] Programs { get; init; } = [];
     /// <summary>Look says when the client asks something.</summary>
@@ -384,16 +462,20 @@ internal sealed record Launch(Action Start, Func<RunNews> Look, Func<int, bool> 
 /// <summary>One game while it runs, or a visit to the window of another program.</summary>
 internal sealed class GameRun : IDisposable
 {
+    private const int StartingMs = 100, PlayedMs = 1000, CalledMs = 500, EndedMs = 250, StopMs = 4000;
     private readonly IPluginHost _host;
     private readonly Launch _how;
-    private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromMilliseconds(StartingMs) };
     private readonly RunSteps _steps;
     private readonly Stand _stand;
     private readonly long _begun = Environment.TickCount64;
-    private bool _asking, _slow;
-    private nint _window, _told;
+    private readonly DateTime _pressed = DateTime.Now;
+    private readonly CancellationTokenSource _end = new();
+    private bool _asking, _once, _slow, _canceled, _asked, _was;
+    private nint _window, _told, _noted;
     private long _savedBy, _waited;
     private bool _swapping;
+    private Process? _program;
 
     public ShelfGame Game { get; }
     /// <summary>What is being visited, when it isn't a game. Then "alive" says that there is still something to do there.</summary>
@@ -405,6 +487,12 @@ internal sealed class GameRun : IDisposable
     public bool Over => Phase is RunPhase.Ended or RunPhase.Failed;
     /// <summary>The game was seen on the screen.</summary>
     public bool Shown => _steps.Shown;
+    /// <summary>Somebody went back to VibeCast while the game goes on.</summary>
+    public bool Called => _steps.Called;
+    /// <summary>It is not there yet, or a launcher has just made way for it.</summary>
+    public bool Coming => !Over && (!Shown || _steps.Between && !_steps.Settled);
+    /// <summary>It was started from here, so Cancel really ends it.</summary>
+    public bool Stops => _how.Client.Length == 0;
     /// <summary>It takes longer than usual, and perhaps the client knows why.</summary>
     public bool Slow => _slow && !Shown && !Over;
     /// <summary>It is over, but not everything is saved.</summary>
@@ -420,6 +508,19 @@ internal sealed class GameRun : IDisposable
         (_host, Game, _how, Place) = (host, game, how, place);
         (_steps, _stand) = (new RunSteps(_begun, place is not null, how.Tells), new Stand(host));
         _tick.Tick += (_, _) => Look();
+        _host.Window.Activated += OnFront;
+    }
+
+    private long Since => Environment.TickCount64 - _begun;
+    private void Note(string what) { if (Place is null) _host.Log($"{Game.Title}: {what}"); }
+
+    /// <summary>Windows gives VibeCast the front as soon as the window of the game is gone, so there is no reason to wait for the next look.</summary>
+    private void OnFront(object? sender, EventArgs e) => Now();
+    /// <summary>Looks at once.</summary>
+    private void Now()
+    {
+        if (!_tick.IsEnabled) return;
+        if (_asking) _once = true; else Look();
     }
 
     /// <summary>Hides what is about to come up. Before the client hears of it.</summary>
@@ -427,97 +528,230 @@ internal sealed class GameRun : IDisposable
 
     public void Begin() => _tick.Start();
 
+    /// <summary>Starts it once the page that says so can be seen. Windows may take a second or more for a large program, and the page goes on meanwhile.</summary>
+    public async void Start()
+    {
+        await Task.WhenAny(_host.Window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded).Task, Task.Delay(250));
+        var drawn = Since;
+        if (_end.IsCancellationRequested || _canceled) return;
+        string? wrong = null;
+        _asked = true;
+        try { await Task.Run(_how.Start); }
+        catch (Exception e) { wrong = e.Message; _host.Log($"{Game.Title} was not started: {e}"); }
+        Note($"Play at {_pressed:HH:mm:ss.fff}, page drawn after {drawn} ms, asked for the game in {Since - drawn} ms");
+        if (_canceled) { if (wrong is null) End(); return; }
+        if (_end.IsCancellationRequested || Over) return;
+        if (wrong is not null) { Fail(wrong); return; }
+        Begin();
+        Look();
+    }
+
     public void Fail(string why)
     {
         if (Over) return;
         (Phase, Why) = (RunPhase.Failed, why);
         _tick.Stop();
         _stand.Stop();
+        Failed();
         Changed?.Invoke();
     }
 
-    /// <summary>Somebody went away while the game still waits for something, so it stays off. Otherwise nothing happens.</summary>
-    public void GiveUp()
+    /// <summary>Whoever went away hears of it all the same.</summary>
+    private void Failed()
     {
-        if (Over || !News.Waits || _how.GiveUp?.Invoke() != true) return;
+        Note($"failed after {Since} ms: {Why}");
+        if (_steps.Aside) _host.Tell($"Couldn't start {Game.Title}", Why ?? "", MenuIcons.Pad);
+    }
+
+    /// <summary>The page is open again, so the game may come up over it.</summary>
+    public void Attend() { if (!Over && !Shown) _steps.Aside = false; }
+
+    /// <summary>
+    /// Somebody left before the game was there. It stays off when it still waits for something, and ends when it was started from here. What a client is
+    /// starting goes on, but does not take the screen.
+    /// </summary>
+    public void Leave()
+    {
+        if (Place is not null || !Coming) return;
+        var off = _how.GiveUp?.Invoke() == true;
+        if (!off && !Stops) { _steps.Aside = true; Note($"left after {Since} ms, so it stays in the background"); return; }
+        _canceled = true;
         Phase = RunPhase.Ended;
         News = new(false);
         _tick.Stop();
         _stand.Stop();
+        Untell();
+        Note($"canceled after {Since} ms");
+        if (!off && _asked) End();
+        Changed?.Invoke();
+    }
+
+    private bool _ending;
+    /// <summary>Ends the game's own programs that began after Play was pressed, and no others. One that is just starting is waited for.</summary>
+    private void End()
+    {
+        if (_ending) return;
+        _ending = true;
+        var stop = _end.Token;
+        Task.Run(async () =>
+        {
+            for (var until = Environment.TickCount64 + StopMs; Environment.TickCount64 < until && !stop.IsCancellationRequested; await Task.Delay(150))
+                foreach (var p in Process.GetProcesses())
+                    using (p)
+                    {
+                        try { if (p.Id > 4 && p.Id != Environment.ProcessId && _how.Mine(p.Id) && p.StartTime >= _pressed && !stop.IsCancellationRequested) p.Kill(); }
+                        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { } // It has just ended, or can't be.
+                    }
+        });
     }
 
     private async void Look()
     {
         if (_asking) return;
-        _asking = true;
-        (RunNews News, nint Window, nint Front, InFront Whose) seen;
+        (_asking, _once) = (true, false);
+        (RunNews News, nint Window, nint Front, InFront Whose, bool Fills, bool Exited) seen;
+        var (last, had) = (_window, Shown);
         try
         {
             seen = await Task.Run(() =>
             {
                 var (front, whose) = Stand.Front(_how.Mine, _how.Programs);
-                return (_how.Look(), Place is null ? Stand.WindowOf(_how.Mine) : 0, front, whose);
+                var news = _how.Look();
+                if (Place is not null) return (news, (nint)0, front, whose, false, false);
+                var window = Stand.WindowOf(_how.Mine);
+                if (window == 0 && had && Stand.Minimized(last)) window = last;
+                return (news, window, front, whose, Stand.Fills(window), window == 0 && had && !Processes.Runs(_how.Mine));
             });
         }
-        catch (Exception e) { _host.Log($"can't see whether {Place ?? Game.Title} runs: {e.Message}"); seen = (new(false), 0, 0, InFront.Nobody); }
+        catch (Exception e) { _host.Log($"can't see whether {Place ?? Game.Title} runs: {e.Message}"); seen = (new(false), 0, 0, InFront.Nobody, false, false); }
         _asking = false;
         if (!_tick.IsEnabled) return;
-        var (news, window, front, whose) = seen;
-        if (Phase == RunPhase.Ended) // Only what is saved is still followed.
+        var (news, window, front, whose, fills, exited) = seen;
+        var (now, shown, called, between) = (Environment.TickCount64, Shown, Called, _steps.Between);
+        // A window of the game means that it runs, whatever anybody else says.
+        var alive = news.Alive || window != 0;
+        if (alive && !_was) { _was = true; Note($"runs after {Since} ms"); }
+        if (Phase == RunPhase.Ended && _host.Playing) _steps.Aside = true; // Somebody is at something else by now.
+        var step = _steps.Next(now, new(alive, window, whose, news.Asks is not null, news.Loading, fills, exited));
+        if (window != 0) _window = window;
+        else if (Place is not null && whose is InFront.Client or InFront.Other) _window = front;
+
+        if (Phase == RunPhase.Ended)
         {
             var same = news == News;
             News = news;
-            if (!Saving) _tick.Stop();
+            if (_steps.Phase == RunPhase.Playing)
+            {
+                Phase = RunPhase.Playing;
+                Note("has a window again");
+                Follow(window);
+                if (step == Step.Stay) Stay(window);
+                else { Behind?.Invoke(); Tell(window); _stand.Behind(window, whose != InFront.Game); }
+                _tick.Interval = TimeSpan.FromMilliseconds(StartingMs);
+                Changed?.Invoke();
+                return;
+            }
+            if (!Saving && !_steps.Watches(now)) _tick.Stop();
             if (!same || !Saving) Changed?.Invoke();
             return;
         }
-        var (now, shown) = (Environment.TickCount64, Shown);
-        // A window of the game means that it runs, whatever anybody else says.
-        var alive = news.Alive || window != 0;
-        var step = _steps.Next(now, new(alive, window, whose, news.Asks is not null, news.Loading));
-        if (window != 0) _window = window;
-        else if (Place is not null && whose is InFront.Client or InFront.Other) _window = front;
+
         switch (step)
         {
             case Step.Cover: _stand.Cover(); break;
-            case Step.HandOver when !shown: HandOver(window, whose != InFront.Game); break;
-            case Step.HandOver: if (!_swapping) _stand.Behind(window, whose != InFront.Game); break;
+            case Step.HandOver when !shown: Note($"window after {Since} ms"); Follow(window); HandOver(window, whose != InFront.Game); break;
+            case Step.HandOver: if (!_swapping) { Follow(window); Tell(window); _stand.Behind(window, whose != InFront.Game); } break;
+            case Step.Stay: Follow(window); Stay(window); break;
+            case Step.ShowClient when _steps.Aside: _host.Tell($"{Client} needs your input", $"Choose Play for {Game.Title} again to continue.", MenuIcons.Pad); break;
             case Step.ShowClient: ShowClient(); break;
             case Step.ShowOther: _stand.Behind(front, false); break;
             default: _stand.Keep(); break;
         }
-        if (whose == InFront.Game && window != 0 && window != _told && Place is null && _steps.Phase == RunPhase.Playing) Tell(window);
-        // While the game has the screen, twice a second is enough.
-        _tick.Interval = TimeSpan.FromMilliseconds(Shown && whose == InFront.Game ? 1000 : 250);
+        if (whose == InFront.Game && window != 0 && window != _told && !_swapping && Place is null && _steps.Phase == RunPhase.Playing && Shown) Tell(window);
+        // While the game has the screen, once a second is enough: its end is told at once, see Follow and OnFront.
+        _tick.Interval = TimeSpan.FromMilliseconds(Called ? CalledMs : Shown && whose == InFront.Game ? PlayedMs : StartingMs);
         if (news.Waits) _waited = now;
         var slow = now - Math.Max(_begun, _waited) > 12_000;
-        var differs = news != News || shown != Shown || slow != _slow || _steps.Phase != Phase;
+        var differs = news != News || shown != Shown || called != Called || between != _steps.Between || slow != _slow || _steps.Phase != Phase;
         (News, _slow) = (news, slow);
         if (news.Failed is { } failed && !alive && Phase == RunPhase.Starting) { Fail(failed); return; }
         Phase = _steps.Phase;
-        if (Phase == RunPhase.Failed) Why = Place is null ? "It may be waiting for input in a separate window." : "Its window didn't open.";
+        if (Phase == RunPhase.Failed) { Why = Place is null ? "It may be waiting for input in a separate window." : "Its window didn't open."; Failed(); }
         if (Over)
         {
             _savedBy = now + 25_000;
-            if (!Saving) _tick.Stop();
-            _tick.Interval = TimeSpan.FromMilliseconds(500);
+            _tick.Interval = TimeSpan.FromMilliseconds(EndedMs);
+            if (!Saving && !_steps.Watches(now)) _tick.Stop();
             Untell();
             _stand.ComeBack();
-            if (Phase == RunPhase.Ended) _how.Ended?.Invoke(TimeSpan.FromMilliseconds(Math.Max(0, _steps.LastAlive - _steps.PlayingSince)));
+            if (Phase == RunPhase.Ended)
+            {
+                if (Place is null) Ended();
+                _how.Ended?.Invoke(TimeSpan.FromMilliseconds(Math.Max(0, _steps.LastAlive - _steps.PlayingSince)));
+            }
         }
         if (differs) Changed?.Invoke();
+        if (_once) Now();
+    }
+
+    /// <summary>Hears at once when the program of this window ends.</summary>
+    private void Follow(nint window)
+    {
+        var id = Stand.ProgramOf(window);
+        try
+        {
+            if (id == 0 || _program?.Id == id) return;
+            Unfollow();
+            var p = Process.GetProcessById(id);
+            _program = p;
+            p.Exited += (_, _) => _host.Later(Now);
+            p.EnableRaisingEvents = true;
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException) { } // One with more rights than VibeCast. Then the looks have to do.
+    }
+
+    private void Unfollow() { _program?.Dispose(); _program = null; }
+
+    /// <summary>Writes down how long the way back took.</summary>
+    private async void Ended()
+    {
+        var noticed = Environment.TickCount64;
+        string gone;
+        try { gone = _program is { HasExited: true } p ? $"its program ended {(DateTime.Now - p.ExitTime).TotalMilliseconds:0} ms before" : "its program still runs"; }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { gone = "its program can't be asked"; }
+        while (!_host.InFront && Environment.TickCount64 - noticed < 5000) await Task.Delay(15);
+        Note($"over, {gone}, last seen {noticed - _steps.LastAlive} ms before. VibeCast in front {(_host.InFront ? $"{Environment.TickCount64 - noticed} ms after" : "NOT YET")}");
+    }
+
+    /// <summary>The game is there, and VibeCast stays in front of it.</summary>
+    private void Stay(nint window)
+    {
+        Tell(window);
+        _stand.ComeBack();
+        if (_noted != 0) return;
+        _noted = window;
+        Note($"window after {Since} ms, kept in the background");
+        _host.Tell($"{Game.Title} is ready", "Choose Play or open the menu to go to it.", MenuIcons.Pad);
     }
 
     /// <summary>The game appears out of the dark, instead of all at once.</summary>
     private void HandOver(nint window, bool front)
     {
         _swapping = true;
-        _host.Curtain(() => { _swapping = false; if (_tick.IsEnabled && !Over) _stand.Behind(window, front); });
+        _host.Curtain(() =>
+        {
+            _swapping = false;
+            if (!_tick.IsEnabled || Over) return;
+            Tell(window); // Before it is in front, so that the controllers never stop being heard.
+            _stand.Behind(window, front);
+            Note($"has the screen after {Since} ms");
+        });
     }
 
     /// <summary>From now on the logo button of a controller opens VibeCast's menu over the game.</summary>
     private void Tell(nint window)
     {
+        if (window == 0 || window == _told) return;
         _told = window;
         var began = DateTime.Now;
         _host.UnderGame(new GameUnder(Game.Title, window, Return, Close) { Detail = $"Playing since {began:t}", Picture = Picture?.Invoke() });
@@ -546,11 +780,14 @@ internal sealed class GameRun : IDisposable
     public void ShowClient() { if (Stand.WindowOf(_how.Programs) is var w and not 0) _stand.Behind(w, true); else _stand.Uncover(); }
 
     /// <summary>Asks the game to close. It may ask back, so it is shown for that.</summary>
-    public void Close() { if (Over) return; Stand.Close(_window); Return(); }
+    public void Close() { if (Over) return; Stand.Close(_window); _steps.Settled = true; Note("asked to close"); Return(); }
 
     public void Dispose()
     {
+        _end.Cancel();
+        _host.Window.Activated -= OnFront;
         _tick.Stop();
+        Unfollow();
         Untell();
         _stand.Stop();
     }
@@ -589,6 +826,14 @@ internal static class Processes
         var size = name.Capacity;
         return GetPackageFamilyName(h, ref size, name) == 0 && string.Equals(name.ToString(), packageFamily, StringComparison.OrdinalIgnoreCase);
     });
+
+    /// <summary>Whether any program is one of these.</summary>
+    public static bool Runs(Func<int, bool> mine)
+    {
+        var all = Process.GetProcesses();
+        try { return all.Any(p => p.Id > 4 && p.Id != Environment.ProcessId && mine(p.Id)); }
+        finally { foreach (var p in all) p.Dispose(); }
+    }
 
     private static bool Any(Func<nint, bool> is_)
     {

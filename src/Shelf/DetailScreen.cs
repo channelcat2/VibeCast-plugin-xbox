@@ -48,6 +48,7 @@ internal sealed class DetailScreen : Screen
         }
         _chips.Clicked += () => _chips.Active = true;
         _shelf.Store.Changed += OnStore;
+        _shelf.RunChanged += OnRun;
         _shelf.Store.Watch(true);
         _signs.Child = Pieces.Signs(_game, 21);
         Paint(false);
@@ -65,6 +66,8 @@ internal sealed class DetailScreen : Screen
         _signs.Child = Pieces.Signs(now, 21);
         Pictures();
     });
+
+    private void OnRun() { if (_shelf.Run?.Game.Id == _game.Id) Paint(true); }
 
     private async void Pictures()
     {
@@ -129,6 +132,7 @@ internal sealed class DetailScreen : Screen
     {
         _end.Cancel();
         _shelf.Store.Changed -= OnStore;
+        _shelf.RunChanged -= OnRun;
         _shelf.Store.Watch(false);
     }
 
@@ -136,6 +140,8 @@ internal sealed class DetailScreen : Screen
     {
         _history.Text = Pieces.History(_game);
         _state.Text = Pieces.State(_game) is { } s ? s + (_game.Detail is null ? "" : "  ·  " + _game.Detail) : "";
+        // After a game nobody has to wait for that, but it is good to know before the PC is turned off.
+        if (_shelf.Run is { Saving: true } run && run.Game.Id == _game.Id) _state.Text = run.News.Words ?? "Your progress is being saved.";
         _state.Foreground = _game.State == GameState.Away ? Ui.Dim : Ui.Accent;
         _state.Visibility = _state.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         _bar.Visibility = _game.Loads ? Visibility.Visible : Visibility.Collapsed;
@@ -172,6 +178,7 @@ internal sealed class RunScreen : Screen
     private readonly TextBlock _title, _detail = Ui.Label("", 25, Pieces.Words, maxWidth: 1100);
     private readonly Pieces.Bar _bar = new(8) { Width = 620, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 26, 0, 0) };
     private readonly ChipRow _chips = new() { Active = true, Margin = new Thickness(0, 40, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Height = 60 };
+    private readonly TextBlock _hint = Ui.Label("", 21, Ui.Dim, maxWidth: 1100);
     private string _buttons = "";
     private bool _closed;
     private readonly long _since = Environment.TickCount64;
@@ -182,11 +189,12 @@ internal sealed class RunScreen : Screen
         Background = Ui.Background;
         Children.Add(_back);
         _title = Ui.Label("", 52, bold: true, maxWidth: 1400);
-        foreach (var t in new[] { _title, _detail }) (t.HorizontalAlignment, t.TextAlignment) = (HorizontalAlignment.Center, TextAlignment.Center);
-        var words = Ui.Stack(_title, _detail.Margin(0, 16, 0, 0), _bar, _chips);
+        foreach (var t in new[] { _title, _detail, _hint }) (t.HorizontalAlignment, t.TextAlignment) = (HorizontalAlignment.Center, TextAlignment.Center);
+        var words = Ui.Stack(_title, _detail.Margin(0, 16, 0, 0), _hint.Margin(0, 10, 0, 0), _bar, _chips);
         (words.VerticalAlignment, words.Margin) = (VerticalAlignment.Bottom, new Thickness(0, 0, 0, 110));
         Children.Add(words);
         _back.Show(shelf.Pictures.Load(run.Game.Hero, ShelfScreen.HeroWidth(shelf, this)));
+        _run.Attend();
         _run.Changed += Paint;
         Paint();
     }
@@ -200,6 +208,7 @@ internal sealed class RunScreen : Screen
         if (_closed) return;
         var (place, title, news) = (_run.Place, _run.Game.Title, _run.News);
         double? share = null;
+        _hint.Text = "";
         var can = new List<(string Label, Action Do)>();
         switch (_run.Phase)
         {
@@ -208,10 +217,6 @@ internal sealed class RunScreen : Screen
                 can.Add(("OK", _shelf.Host.CloseScreen));
                 if (news.Remedy is { } r) can.Add((r.Label, () => { _shelf.Host.CloseScreen(); r.Do(); }));
                 if (place is null && _run.Client.Length > 0) can.Add(($"Open {_run.Client}", _run.ShowClient));
-                break;
-            case RunPhase.Ended when _run.Saving:
-                (_title.Text, _detail.Text) = (title, news.Words ?? "Your progress is being saved.");
-                can.Add(("Continue", _shelf.Host.CloseScreen));
                 break;
             case RunPhase.Ended:
                 // Later, for this may be in the middle of its start.
@@ -222,7 +227,10 @@ internal sealed class RunScreen : Screen
                 can.Add(($"Return to {place}", _run.Return));
                 can.Add(("Close", _shelf.Host.CloseScreen));
                 break;
-            case RunPhase.Playing when _run.Shown:
+            case RunPhase.Playing when _run.Shown && !_run.Called && !_run.Coming:
+                (_title.Text, _detail.Text) = (title, ""); // Seen for a moment when the game goes. There is nothing to choose then.
+                break;
+            case RunPhase.Playing when _run.Shown && !_run.Coming:
                 (_title.Text, _detail.Text) = ($"{title} is running", "The game keeps running in the background.");
                 can.Add(("Return to game", _run.GoBack));
                 can.Add(("Keep running", _shelf.Host.CloseScreen));
@@ -237,9 +245,11 @@ internal sealed class RunScreen : Screen
                     break;
                 }
                 (_title.Text, _detail.Text, share) = ($"Starting {title}", news.Words ?? "Please wait…", news.Share);
+                if (place is null && !news.Waits) _hint.Text = _run.Stops ? "" : "If you leave, the game keeps starting and waits in the background.";
                 if (news.Instead is { } instead) can.Add((instead.Label, instead.Do));
                 if (news.Waits) { can.Add(("Play later", _shelf.Host.CloseScreen)); break; }
-                if (news.Loading) can.Add(("Browse while waiting", _shelf.Host.CloseScreen));
+                if (_run.Stops) can.Add(("Cancel", _shelf.Host.CloseScreen));
+                else can.Add(("Browse while waiting", _shelf.Host.CloseScreen));
                 if (_run.Slow && _run.Client.Length > 0) can.Add(($"Open {_run.Client}", _run.ShowClient));
                 break;
         }
@@ -264,13 +274,13 @@ internal sealed class RunScreen : Screen
         _closed = true;
         if (_shelf.Standing == this) _shelf.Standing = null;
         _run.Changed -= Paint;
-        _run.GiveUp();
+        _run.Leave();
     }
 
     public override bool OnNav(Nav key)
     {
         // Somebody who pressed Play twice does not mean the button that has just come up under it.
-        if (key == Nav.Select && _run.News.Waits && Environment.TickCount64 - _since < 1200) return true;
+        if (key == Nav.Select && _run.Coming && Environment.TickCount64 - _since < 1200) return true;
         if (_chips.Children.Count > 0 && _chips.OnNav(key)) return true;
         if (key is Nav.Play or Nav.PlayPause && _run.Phase == RunPhase.Playing) { _run.GoBack(); return true; }
         return key is Nav.Up or Nav.Down or Nav.Left or Nav.Right or Nav.Select;
