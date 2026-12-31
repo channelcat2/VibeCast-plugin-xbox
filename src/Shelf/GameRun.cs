@@ -672,6 +672,7 @@ internal sealed class GameRun : IDisposable
             default: _stand.Keep(); break;
         }
         if (whose == InFront.Game && window != 0 && window != _told && !_swapping && Place is null && _steps.Phase == RunPhase.Playing && Shown) Tell(window);
+        if (window != 0 && Shown) Follow(window); // The one after a launcher comes to the front by itself.
         // While the game has the screen, once a second is enough: its end is told at once, see Follow and OnFront.
         _tick.Interval = TimeSpan.FromMilliseconds(_steps.Stays(now) ? StartingMs : Called ? CalledMs : Shown && whose == InFront.Game ? PlayedMs : StartingMs);
         if (news.Waits) _waited = now;
